@@ -179,6 +179,7 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S1-DBA-04](#addendum-s1-dba-04-password-reset-token-table) | S1-DBA-04 | `20261102000100_password_reset_token.sql` | `password_reset_token` |
 | [S1-DBA-05](#addendum-s1-dba-05-seed-data) | S1-DBA-05 | `20261102000200_seed_roles_modules_rights.sql`, `20261102000300_seed_superadmin_accounts.sql`, `db/issue_set_password_links.py` | Roles, modules, the 36 rights, superadmin accounts, one-time set-password links |
 | [S1-DBA-06](#addendum-s1-dba-06-logged-in-user-in-the-audit-trail) | S1-DBA-06 | `20261103000100_audit_user_logged_in_name.sql`, `db/test_audit_user.py` | `audit_user()`, `audit_log.action_by`, stamps |
+| [S2-DBA-01](#addendum-s2-dba-01-customer-and-product-views-and-indexes) | S2-DBA-01 | `20261104000100_customer_product_indexes.sql` | `customer_active`, `product_active`, search and price indexes |
 
 ---
 
@@ -726,3 +727,111 @@ from audit_log order by audit_id desc limit 5;
 - The audit trail is append-only. A wrong `action_by` cannot be corrected afterward, so get the helper right from the start.
 
 ## END OF ADDENDUM S1-DBA-06
+
+
+---
+
+## ADDENDUM S2-DBA-01: Customer and product views and indexes
+
+**Task:** Customer and product active views, indexes.
+**For:** the DB Admin (apply and check), and Developers building the customer and product lists (S2-DEV-01, S2-DEV-04).
+
+### Before you start
+
+- S1-DBA-02 and S1-DBA-06 are applied.
+- `python db/migrate.py status` shows `20261104000100_customer_product_indexes.sql` as `applied`.
+
+### The views (already there)
+
+| View | Shows |
+|---|---|
+| `customer_active` | Customers where `is_deleted` is false |
+| `product_active` | Products where `is_deleted` is false |
+
+They were created in S1-DBA-02, so this task does not change them. Developers can use them now.
+
+- **User role:** read from the `*_active` view, and do not send `is_deleted` or `stamp` to the screen (guide 3.3).
+- **Admin and Superadmin:** read from the base table (`customer`, `product`) so deleted rows appear, with the Active / Inactive / All tabs.
+
+### The indexes (new)
+
+| Index | Table and column | Used for |
+|---|---|---|
+| `customer_custno_trgm_ix` | `customer.custno` | Search box |
+| `customer_custname_trgm_ix` | `customer.custname` | Search box |
+| `customer_address_trgm_ix` | `customer.address` | Search box |
+| `product_prodcode_trgm_ix` | `product.prodcode` | Search box |
+| `product_description_trgm_ix` | `product.description` | Search box |
+| `pricehist_prodcode_effdate_ix` | `pricehist (prodcode, effdate DESC)` | Current price of a product |
+
+Why every searched column has an index: the search is an `OR` across columns, and PostgreSQL can only use the indexes if **every** column in the `OR` has one. If a Developer wants the search to cover another column (for example `payterm` or `unit`), tell the DB Admin so an index is added.
+
+### For Developers: the search query
+
+Escape what the user types, so a typed `%` or `_` is not treated as a wildcard:
+
+```js
+const escapeLike = (s) => s.replace(/[\\%_]/g, '\\$&');
+const term = `%${escapeLike(search.trim())}%`;
+
+const { rows } = await pool.query(
+  `select custno, custname, address, payterm
+     from customer_active
+    where custno ilike $1 or custname ilike $1 or address ilike $1
+    order by custno`,
+  [term]
+);
+```
+
+Products work the same way, on `prodcode` and `description`. Do not add other columns to the `OR` without asking.
+
+### Check it worked (DB Admin)
+
+```sql
+-- 1. The six indexes exist
+select tablename, indexname from pg_indexes
+where schemaname = 'public' and indexname like '%\_ix' order by tablename, indexname;     -- 6 rows
+
+-- 2. The views exist
+select table_name from information_schema.views
+where table_schema = 'public' and table_name in ('customer_active', 'product_active');    -- 2 rows
+```
+
+**3. Prove the search can use the index.** With only a few dozen rows, PostgreSQL normally prefers a plain scan, because it is faster at that size. This block forces it to consider the index and shows the plan. It cancels itself, so nothing is saved:
+
+```sql
+do $$
+declare
+    r    text;
+    plan text := '';
+begin
+    set local enable_seqscan = off;
+    for r in execute 'explain select custno, custname from customer_active where custno ilike ''%glob%'' or custname ilike ''%glob%'' or address ilike ''%glob%''' loop
+        plan := plan || E'\n' || r;
+    end loop;
+    raise exception E'PLAN (rolled back, nothing saved):%', plan;
+end;
+$$;
+```
+
+Expected: the plan mentions `Bitmap Index Scan` on `customer_custname_trgm_ix` (and the other two customer indexes). The editor shows it as an error. That is intended. Change `customer_active` and the columns to try the product search.
+
+### Honest note about size
+
+The sample data is small (82 customers, 57 products), so these indexes will not make anything noticeably faster yet, and PostgreSQL will usually ignore them. They are there so the lists stay fast as the data grows. S2-DBA-06 (search performance check and index tuning) measures the real effect.
+
+### Common errors (S2-DBA-01)
+
+| Error says | Cause |
+|---|---|
+| `permission denied to create extension "pg_trgm"` | The connection is not the project owner. Use the DB Admin's `DATABASE_URL`, or enable `pg_trgm` in Database → Extensions. |
+| `operator class "gin_trgm_ops" does not exist` | The extension did not install into the `extensions` schema. Check Database → Extensions. |
+| The plan shows `Seq Scan` with the block above | The search has a column in the `OR` that has no index, or the table is empty |
+| The list is slow for a long search word | Report it to the DB Admin with the exact query |
+
+### Rules (S2-DBA-01)
+
+- Do not add indexes by hand in the dashboard. Ask the DB Admin, who adds them with a migration.
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+
+## END OF ADDENDUM S2-DBA-01
