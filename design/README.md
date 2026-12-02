@@ -2,7 +2,7 @@
 
 Project: POWER-HOUSE HOPE Project — Hope, Inc. ERP
 Prepared by: UI/UX Designer · Sprint 1 · November 2026
-Figma links: *paste link in the folders below* (exports are committed here so the repo is self-contained)
+Exports are committed straight into this repo, so it is fully self-contained — no Figma account needed to review.
 
 Everything below is based on the code as it stands in Sprint 1: the tokens in
 `app/static/css/landing.css`, the fonts linked in `app/templates/base.html`, the auth flows in
