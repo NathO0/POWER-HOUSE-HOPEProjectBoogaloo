@@ -181,6 +181,8 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S1-DBA-06](#addendum-s1-dba-06-logged-in-user-in-the-audit-trail) | S1-DBA-06 | `20261103000100_audit_user_logged_in_name.sql`, `db/test_audit_user.py` | `audit_user()`, `audit_log.action_by`, stamps |
 | [S2-DBA-01](#addendum-s2-dba-01-customer-and-product-views-and-indexes) | S2-DBA-01 | `20261104000100_customer_product_indexes.sql` | `customer_active`, `product_active`, search and price indexes |
 | [S2-DBA-02](#addendum-s2-dba-02-current-price-as-of-a-given-date) | S2-DBA-02 | `20261104000200_price_as_of.sql` | `price_as_of()`, `product_current_price` |
+| [S2-DBA-03](#addendum-s2-dba-03-validation-constraints-payterm-unit) | S2-DBA-03 | `20261105000100_require_payterm_and_unit.sql` | `pay_ck`, `unit_ck`, required `payterm` and `unit` |
+| [S2-DBA-04](#addendum-s2-dba-04-child-record-delete-checks-for-customer-and-product) | S2-DBA-04 | `20261105000200_child_delete_check_errors.sql` | `trg_check_children()`, delete-check indexes |
 
 ---
 
@@ -988,3 +990,373 @@ $$;
 - Price logic lives in the database. Do not rewrite it in app code.
 
 ## END OF ADDENDUM S2-DBA-02
+
+
+---
+
+## ADDENDUM S2-DBA-03: Validation constraints (payterm, unit)
+
+**Task:** Validation constraints (payTerms, unit).
+**For:** the DB Admin (apply and test), and Developers building the customer and product forms (S2-DEV-02, S2-DEV-05).
+
+### Before you start
+
+- S1-DBA-02 is applied.
+- `python db/migrate.py status` shows `20261105000100_require_payterm_and_unit.sql` as `applied`.
+
+### The rules
+
+| Column | Allowed values | Required? | Enforced by |
+|---|---|---|---|
+| `customer.payterm` | `COD`, `30D`, `45D` | Yes (this task) | `pay_ck` (value rule, from S1-DBA-02) and `NOT NULL` (this task) |
+| `product.unit` | `pc`, `ea`, `mtr`, `pkg`, `ltr` | Yes (this task) | `unit_ck` (value rule, from S1-DBA-02) and `NOT NULL` (this task) |
+
+What this task changes: both columns were allowed to be empty, because a CHECK lets an empty value through. They are now required.
+
+The values are **exact**. Capitals matter (`cod` is refused, and so is `pcs`), spaces are not trimmed, and the columns hold at most 3 characters.
+
+### For Developers: the forms
+
+Use drop-downs with exactly these values, so users cannot type something else. The labels shown on screen are yours to choose, for example:
+
+| Stored value | Label on screen |
+|---|---|
+| `COD` | Cash on delivery |
+| `30D` | Net 30 |
+| `45D` | Net 45 |
+| `pc` | Piece |
+| `ea` | Each |
+| `mtr` | Meter |
+| `pkg` | Package |
+| `ltr` | Liter |
+
+The guide's screenshots and the prototype also show terms and units that the database does **not** allow (`Net 15`, `Prepaid`, `pcs`, `can`, `pair`). Follow the database list above, not the prototype's.
+
+Clean the value in the server before saving:
+
+```js
+const payterm = String(body.payterm || '').trim().toUpperCase();   // COD, 30D, 45D
+const unit    = String(body.unit    || '').trim().toLowerCase();   // pc, ea, mtr, pkg, ltr
+```
+
+Check in the app first and show a friendly message. The database is the safety net. If a bad value still reaches it, the error looks like this:
+
+```js
+try {
+  await db.query('insert into customer (custno, custname, address, payterm) values ($1, $2, $3, $4)', [...]);
+} catch (e) {
+  if (e.code === '23514' && e.constraint === 'pay_ck')  return fieldError('payterm', 'Choose COD, 30D or 45D.');
+  if (e.code === '23514' && e.constraint === 'unit_ck') return fieldError('unit', 'Choose a valid unit.');
+  if (e.code === '23502') return fieldError(e.column, 'This field is required.');
+  if (e.code === '22001') return fieldError(null, 'A value is too long.');
+  throw e;
+}
+```
+
+| Error code | Meaning |
+|---|---|
+| `23514` | The value is not in the allowed list. `e.constraint` names the rule (`pay_ck` or `unit_ck`). |
+| `23502` | The value is missing. `e.column` names the column. |
+| `22001` | The value is longer than the column allows (3 characters) |
+
+### Check it worked (DB Admin)
+
+**1. The rules and the required settings.**
+
+```sql
+select conrelid::regclass as table_name, conname, pg_get_constraintdef(oid) as rule
+from pg_constraint where conname in ('pay_ck', 'unit_ck');            -- 2 rows
+
+select table_name, column_name, is_nullable
+from information_schema.columns
+where table_schema = 'public'
+  and ((table_name = 'customer' and column_name = 'payterm')
+    or (table_name = 'product'  and column_name = 'unit'));           -- is_nullable = NO for both
+```
+
+**2. Try good and bad values.** This block tries each value on a throwaway row and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    cand   text;
+    result text := '';
+    n      int  := 0;
+begin
+    foreach cand in array array['COD', '30D', '45D', 'cod', '60D', 'Net 30', ' COD', '', null]
+    loop
+        n := n + 1;
+        begin
+            insert into customer (custno, custname, address, payterm) values ('Z' || n, 'Test', 'Test', cand);
+            result := result || E'\ncustomer payterm ' || quote_nullable(cand) || ' -> accepted';
+        exception
+            when check_violation then
+                result := result || E'\ncustomer payterm ' || quote_nullable(cand) || ' -> REFUSED (not an allowed value)';
+            when not_null_violation then
+                result := result || E'\ncustomer payterm ' || quote_nullable(cand) || ' -> REFUSED (required)';
+            when string_data_right_truncation then
+                result := result || E'\ncustomer payterm ' || quote_nullable(cand) || ' -> REFUSED (too long)';
+        end;
+    end loop;
+
+    n := 0;
+    foreach cand in array array['pc', 'ea', 'mtr', 'pkg', 'ltr', 'PC', 'pcs', 'can', 'pair', '', null]
+    loop
+        n := n + 1;
+        begin
+            insert into product (prodcode, description, unit) values ('ZT' || n, 'Test', cand);
+            result := result || E'\nproduct unit ' || quote_nullable(cand) || ' -> accepted';
+        exception
+            when check_violation then
+                result := result || E'\nproduct unit ' || quote_nullable(cand) || ' -> REFUSED (not an allowed value)';
+            when not_null_violation then
+                result := result || E'\nproduct unit ' || quote_nullable(cand) || ' -> REFUSED (required)';
+            when string_data_right_truncation then
+                result := result || E'\nproduct unit ' || quote_nullable(cand) || ' -> REFUSED (too long)';
+        end;
+    end loop;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected:** `COD`, `30D`, `45D`, `pc`, `ea`, `mtr`, `pkg` and `ltr` are accepted. `cod`, `60D`, the empty value, `PC`, `pcs` and `can` are refused as not allowed. `Net 30`, ` COD` and `pair` are refused as too long. `NULL` is refused as required. The editor shows the message as an error. That is intended. If the NULL lines say `accepted`, the migration is not applied yet.
+
+### Good to know
+
+- **Adding a new term or unit later** (say `60D`) needs a new migration that drops and recreates `pay_ck` or `unit_ck` with the longer list. Tell the DB Admin first, and update the drop-down at the same time.
+- **Longer codes need a wider column.** `payterm` and `unit` hold 3 characters, so a code like `NET30` needs the column widened in the same migration.
+- **The lists are written in two places** (the database rule and the form's drop-down). They must be changed together. If the team wants a single source, the DB Admin can move the lists into small lookup tables that the forms read.
+- **Other fields are not covered by this task.** `custname`, `address` and `description` can still be empty. Ask for a separate task if the team wants them required.
+
+### Common errors (S2-DBA-03)
+
+| Error says | Cause |
+|---|---|
+| `column "payterm" of relation "customer" contains null values` (or `unit` of `product`) | A row has no value. Fix that row, then apply the migration again. |
+| violates check constraint `pay_ck` or `unit_ck` | The value is not in the allowed list. Check capitals and spaces. |
+| `null value in column "payterm"` or `"unit"` violates not-null constraint | The form sent no value. Make the field required in the form. |
+| `value too long for type character varying(3)` | The value has more than 3 characters |
+
+### Rules (S2-DBA-03)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Keep the form's drop-down lists and the database rules identical.
+
+## END OF ADDENDUM S2-DBA-03
+
+
+---
+
+## ADDENDUM S2-DBA-04: Child-record delete checks for customer and product
+
+**Task:** Verify child-record delete checks for customer and product.
+**For:** the DB Admin (apply and test), and Developers building customer and product soft delete (S2-DEV-03, S2-DEV-06).
+
+### Before you start
+
+- S1-DBA-02 and S2-DBA-01 are applied.
+- `python db/migrate.py status` shows `20261105000200_child_delete_check_errors.sql` as `applied`.
+
+### The rules (already in the database)
+
+A row is "deleted" by setting `is_deleted = true`. The database refuses that while the row still has **active** (not deleted) child rows:
+
+| Parent | Refused while it has active | Allowed when |
+|---|---|---|
+| `customer` | sales | it has no sales, or all of them are deleted |
+| `product` | sale lines **or** prices | it has no sale lines and no prices, or all of them are deleted |
+
+Restoring is never blocked. Hard deletes (`DELETE`) are always refused.
+
+### What this task changes
+
+| Change | Why |
+|---|---|
+| The refusal now has error code `23503` and the constraint name `has_active_children` | Before, it was a plain `P0001` error, so the app could only recognise it by reading the message text |
+| `DETAIL` says what is blocking, e.g. `3 active sale(s) still exist for this customer.` or `26 active sale line(s) and 2 active price(s) still exist for this product.` | The screen can show a useful reason |
+| Indexes `sales_custno_ix` and `salesdetail_prodcode_ix` | The checks look up sales by customer and sale lines by product |
+
+The message text itself is unchanged: `Cannot delete customer row: 3 active related record(s) still exist.`
+
+### For Developers: showing the refusal
+
+```js
+try {
+  await withUser(pool, req.session.user.email, (db) =>
+    db.query('update customer set is_deleted = true where custno = $1', [custno])
+  );
+} catch (e) {
+  if (e.code === '23503' && e.constraint === 'has_active_children') {
+    return res.status(409).json({ ok: false, message: 'This customer cannot be deleted yet.', detail: e.detail });
+  }
+  throw e;
+}
+```
+
+- Test **both** `e.code` and `e.constraint`. `23503` is also used for ordinary foreign key errors, for example a sale for a customer that does not exist.
+- Show `e.detail` on screen so the user knows what to remove first.
+- Use `409 Conflict` for this response, not `500`.
+
+### Testing deletes: the sample data is almost all protected
+
+| | Count | Deletable right now |
+|---|---|---|
+| Customers | 82 | **1** (the other 81 have sales) |
+| Products | 57 | **0** (56 have sale lines, and all 57 have prices) |
+
+To test a successful delete, **create a new customer or product** in the screen and delete that one. For a product, delete its prices first (or create it without one).
+
+### Check it worked (DB Admin)
+
+**1. The indexes exist** (expected: 2 rows).
+
+```sql
+select indexname from pg_indexes
+where schemaname = 'public' and indexname in ('sales_custno_ix', 'salesdetail_prodcode_ix');
+```
+
+**2. Try every case.** This block creates throwaway rows, tries each case, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    result text := '';
+    v_cust  text;
+    v_prod  text;
+    v_emp   text;
+begin
+    select custno   into v_cust from sales       where not is_deleted limit 1;
+    select prodcode into v_prod from salesdetail where not is_deleted limit 1;
+    select empno    into v_emp  from employee    where not is_deleted limit 1;
+
+    -- 1. a customer that has active sales
+    begin
+        update customer set is_deleted = true where custno = v_cust;
+        result := result || E'\n1  customer with sales: DELETED (wrong)';
+    exception when others then
+        result := result || E'\n1  customer with sales: refused [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 2. a customer with no sales: deleted, then restored
+    insert into customer (custno, custname, address, payterm) values ('ZC001', 'Test', 'Test', 'COD');
+    begin
+        update customer set is_deleted = true  where custno = 'ZC001';
+        update customer set is_deleted = false where custno = 'ZC001';
+        result := result || E'\n2  customer with no sales: deleted and restored (ok)';
+    exception when others then
+        result := result || E'\n2  customer with no sales: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 3. a customer whose only sale is deleted
+    insert into customer (custno, custname, address, payterm) values ('ZC002', 'Test', 'Test', 'COD');
+    insert into sales (transno, salesdate, custno, empno) values ('ZS000001', current_date, 'ZC002', v_emp);
+    begin
+        update customer set is_deleted = true where custno = 'ZC002';
+        result := result || E'\n3a customer with an active sale: DELETED (wrong)';
+    exception when others then
+        result := result || E'\n3a customer with an active sale: refused [' || SQLSTATE || ']';
+    end;
+    update sales set is_deleted = true where transno = 'ZS000001';
+    begin
+        update customer set is_deleted = true where custno = 'ZC002';
+        result := result || E'\n3b same customer after its sale is deleted: deleted (ok)';
+    exception when others then
+        result := result || E'\n3b same customer after its sale is deleted: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 4. a product that has active sale lines
+    begin
+        update product set is_deleted = true where prodcode = v_prod;
+        result := result || E'\n4  product with sale lines: DELETED (wrong)';
+    exception when others then
+        result := result || E'\n4  product with sale lines: refused [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 5. a product with a price only: refused, then allowed once the price is deleted
+    insert into product (prodcode, description, unit) values ('ZP0001', 'Test', 'pc');
+    insert into pricehist (effdate, prodcode, unitprice) values ('2026-01-01', 'ZP0001', 1.00);
+    begin
+        update product set is_deleted = true where prodcode = 'ZP0001';
+        result := result || E'\n5a product with an active price: DELETED (wrong)';
+    exception when others then
+        result := result || E'\n5a product with an active price: refused [' || SQLSTATE || ']';
+    end;
+    update pricehist set is_deleted = true where prodcode = 'ZP0001';
+    begin
+        update product set is_deleted = true where prodcode = 'ZP0001';
+        result := result || E'\n5b same product after its price is deleted: deleted (ok)';
+    exception when others then
+        result := result || E'\n5b same product after its price is deleted: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 6. a product with nothing attached
+    insert into product (prodcode, description, unit) values ('ZP0002', 'Test', 'pc');
+    begin
+        update product set is_deleted = true where prodcode = 'ZP0002';
+        result := result || E'\n6  product with nothing attached: deleted (ok)';
+    exception when others then
+        result := result || E'\n6  product with nothing attached: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 7. a real DELETE is always refused
+    begin
+        delete from customer where custno = 'ZC001';
+        result := result || E'\n7  hard delete: ALLOWED (wrong)';
+    exception when others then
+        result := result || E'\n7  hard delete: refused [' || SQLSTATE || ']';
+    end;
+
+    -- 8. known gap: a new sale line for an already-deleted product
+    insert into sales (transno, salesdate, custno, empno) values ('ZS000002', current_date, v_cust, v_emp);
+    begin
+        insert into salesdetail (transno, prodcode, quantity) values ('ZS000002', 'ZP0002', 1);
+        result := result || E'\n8  new sale line for a deleted product: accepted (known gap)';
+    exception when others then
+        result := result || E'\n8  new sale line for a deleted product: refused [' || SQLSTATE || ']';
+    end;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the editor shows it as an error, which is intended):
+
+| Line | Expected |
+|---|---|
+| 1 | refused `[23503]`, with the message `Cannot delete customer row: N active related record(s) still exist.` |
+| 2 | deleted and restored (ok) |
+| 3a | refused `[23503]` |
+| 3b | deleted (ok) |
+| 4 | refused `[23503]` |
+| 5a | refused `[23503]` |
+| 5b | deleted (ok) |
+| 6 | deleted (ok) |
+| 7 | refused (the code is `P0001`) |
+| 8 | accepted (known gap) |
+
+If the refusals show `[P0001]` instead of `[23503]`, the migration is not applied yet. The rules still work, but without the clean error code.
+
+### Findings from the check
+
+1. **Every product with a price is protected.** All 57 sample products have prices, and prices count as active children. To delete a product, its prices must be deleted first, and it must have no active sale lines. The S2-DEV-06 screen should say this in plain words (use `e.detail`), or the team can decide that deleting a product also deletes its prices.
+2. **Children can still be added under a deleted parent (line 8).** The rule only guards the moment a parent is deleted. A new sale line for a deleted product, or a new sale for a deleted customer, is accepted by the database. The Sales forms (Sprint 3) should offer only active customers and products (`customer_active`, `product_active`). A database rule for this can be added as a separate task if the team wants it.
+3. **Restore is not checked** against the parent. Restoring a sale line whose product is deleted works. This is the same gap as finding 2.
+
+### Common errors (S2-DBA-04)
+
+| Error says | Cause |
+|---|---|
+| `Cannot delete customer row: N active related record(s) still exist.` | The rule working as intended. Delete or move the related rows first. |
+| `Cannot delete product row: ...` | The product still has active sale lines or prices |
+| `Hard delete/truncate not allowed on customer. Use UPDATE ... SET is_deleted = true.` (code `P0001`) | A real `DELETE` was tried. Set `is_deleted = true` instead. |
+| The test block's line 1 says `DELETED (wrong)` | The customer picked has no active sales. Not a failure of the rule. Use a customer that has sales. |
+
+### Rules (S2-DBA-04)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- The app must show the reason. A silent failure on the Delete button looks like a bug.
+
+## END OF ADDENDUM S2-DBA-04
