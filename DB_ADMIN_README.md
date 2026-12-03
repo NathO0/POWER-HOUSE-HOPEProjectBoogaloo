@@ -180,6 +180,7 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S1-DBA-05](#addendum-s1-dba-05-seed-data) | S1-DBA-05 | `20261102000200_seed_roles_modules_rights.sql`, `20261102000300_seed_superadmin_accounts.sql`, `db/issue_set_password_links.py` | Roles, modules, the 36 rights, superadmin accounts, one-time set-password links |
 | [S1-DBA-06](#addendum-s1-dba-06-logged-in-user-in-the-audit-trail) | S1-DBA-06 | `20261103000100_audit_user_logged_in_name.sql`, `db/test_audit_user.py` | `audit_user()`, `audit_log.action_by`, stamps |
 | [S2-DBA-01](#addendum-s2-dba-01-customer-and-product-views-and-indexes) | S2-DBA-01 | `20261104000100_customer_product_indexes.sql` | `customer_active`, `product_active`, search and price indexes |
+| [S2-DBA-02](#addendum-s2-dba-02-current-price-as-of-a-given-date) | S2-DBA-02 | `20261104000200_price_as_of.sql` | `price_as_of()`, `product_current_price` |
 
 ---
 
@@ -835,3 +836,155 @@ The sample data is small (82 customers, 57 products), so these indexes will not 
 - Never edit a migration after it is merged. Fix a mistake with a new one.
 
 ## END OF ADDENDUM S2-DBA-01
+
+
+---
+
+## ADDENDUM S2-DBA-02: Current price as of a given date
+
+**Task:** Query: current price as of a given date.
+**For:** the DB Admin (apply and check), and Developers building the product list, the product page and the sales screens.
+
+### Before you start
+
+- S2-DBA-01 is applied (it adds the index this query uses).
+- `python db/migrate.py status` shows `20261104000200_price_as_of.sql` as `applied`.
+
+### What it adds
+
+| Object | What it does |
+|---|---|
+| `price_as_of(prodcode, date)` | The price that applies to one product on one date |
+| `product_current_price` (view) | Active products with their price today, for the User role's product list |
+
+### The rule
+
+The price on a date is the **newest price whose effective date is on or before that date**.
+
+| Situation | Result |
+|---|---|
+| A price starts exactly on the date | That price (the date is included) |
+| A later price exists | Ignored until its date arrives |
+| The newest price row was soft-deleted | Ignored, so the one before it applies |
+| The date is before the product's first price | `NULL`. Show a dash, like P-004 in the guide (3.4). |
+| The product does not exist | `NULL` |
+| No date given | Today in the Philippines (Asia/Manila time) |
+
+A price lives only as long as no newer one replaces it, so old sales keep the price they were sold at (guide 2.5).
+
+### For Developers: how to use it
+
+```sql
+-- Product page "Current Price" (S2-DEV-08)
+select price_as_of('PF0006');
+
+-- Price on any date
+select price_as_of('PF0006', '2010-06-01');
+
+-- Product list for the User role (active products, price today)
+select prodcode, description, unit, unitprice
+from product_current_price
+where description ilike $1 or prodcode ilike $1
+order by prodcode;
+
+-- Product list for Admins (all rows, including deleted)
+select p.prodcode, p.description, p.unit, price_as_of(p.prodcode) as unitprice, p.is_deleted, p.stamp
+from product p
+order by p.prodcode;
+
+-- Price of each sale line at its sale date (sale details, S2-DEV-12)
+select d.prodcode, d.quantity,
+       price_as_of(d.prodcode, s.salesdate) as unitprice,
+       d.quantity * price_as_of(d.prodcode, s.salesdate) as line_total
+from salesdetail d
+join sales s on s.transno = d.transno
+where s.transno = $1 and not d.is_deleted;
+```
+
+Rules:
+- For sale lines, **always pass the sale date**. Never use today's price for an old sale.
+- Show `NULL` as a dash on screen.
+- Do not calculate prices in the app. Call the function, so every screen and report agrees.
+
+### Check it worked (DB Admin)
+
+**1. The totals match.** Both numbers come from the sample data:
+
+```sql
+select round(sum(d.quantity * price_as_of(d.prodcode, s.salesdate)), 2) as total
+from salesdetail d join sales s on s.transno = d.transno
+where s.transno = 'TR000001' and not d.is_deleted and not s.is_deleted;     -- 3284.70
+
+select round(sum(d.quantity * price_as_of(d.prodcode, s.salesdate)), 2) as total
+from salesdetail d join sales s on s.transno = d.transno
+where not d.is_deleted and not s.is_deleted;                                -- 688935.47
+```
+
+**2. Every sale line has a price on its sale date** (expected: 0 rows):
+
+```sql
+select d.transno, d.prodcode, s.salesdate
+from salesdetail d join sales s on s.transno = d.transno
+where price_as_of(d.prodcode, s.salesdate) is null;
+```
+
+**3. Edge-case test.** It makes a throwaway product with three prices, tries the rules, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    v_before  numeric;
+    v_on_first numeric;
+    v_between numeric;
+    v_after   numeric;
+    v_deleted numeric;
+    v_future  numeric;
+    v_on_last numeric;
+    v_unknown numeric;
+begin
+    insert into product (prodcode, description, unit) values ('ZTEST1', 'Price test', 'pc');
+    insert into pricehist (effdate, prodcode, unitprice) values
+        ('2026-01-01', 'ZTEST1', 10.00),
+        ('2026-06-01', 'ZTEST1', 12.50),
+        ('2026-12-01', 'ZTEST1', 15.00);
+
+    v_before   := price_as_of('ZTEST1', '2025-12-31');     -- NULL
+    v_on_first := price_as_of('ZTEST1', '2026-01-01');     -- 10.00
+    v_between  := price_as_of('ZTEST1', '2026-03-01');     -- 10.00
+    v_after    := price_as_of('ZTEST1', '2026-07-01');     -- 12.50
+    v_future   := price_as_of('ZTEST1', '2026-11-30');     -- 12.50
+    v_on_last  := price_as_of('ZTEST1', '2026-12-01');     -- 15.00
+
+    update pricehist set is_deleted = true where prodcode = 'ZTEST1' and effdate = '2026-06-01';
+    v_deleted  := price_as_of('ZTEST1', '2026-07-01');     -- 10.00
+    v_unknown  := price_as_of('NOPE', '2026-07-01');       -- NULL
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):\nbefore first=% | on first=% | between=% | after second=% | day before last=% | on last=% | second deleted=% | unknown product=%',
+        v_before, v_on_first, v_between, v_after, v_future, v_on_last, v_deleted, v_unknown;
+end;
+$$;
+```
+
+**Expected message:** `before first=<NULL> | on first=10.00 | between=10.00 | after second=12.50 | day before last=12.50 | on last=15.00 | second deleted=10.00 | unknown product=<NULL>`. The editor shows it as an error. That is intended.
+
+### Good to know
+
+- **Deleting a price keeps its date slot.** `pricehist` is unique on date plus product, and a soft-deleted price still occupies its date. To add a price for a date whose price was deleted, **restore or edit** the old row instead of inserting a new one, or the insert fails with a duplicate key. The price history screens (S2-DEV-07) must handle this.
+- **Time zone.** The database clock runs on UTC, so "today" is calculated in Philippine time inside the function. A price starting today shows from midnight Manila time.
+- **The `product_current_price` view has no deleted products.** Admins use the product table directly.
+
+### Common errors (S2-DBA-02)
+
+| Error says | Cause |
+|---|---|
+| `function price_as_of(...) does not exist` | The migration is not applied, or the call passes the wrong types. Pass a text code and a date. |
+| `permission denied for function price_as_of` | The call came through Supabase's public API. Use the server's `DATABASE_URL` connection. |
+| A product shows no price | It has no price on or before that date, or its newer rows were soft-deleted |
+| Test block: `duplicate key value` on `ZTEST1` | An earlier test row was committed by mistake. Soft-delete it and use a different code. |
+
+### Rules (S2-DBA-02)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Price logic lives in the database. Do not rewrite it in app code.
+
+## END OF ADDENDUM S2-DBA-02
