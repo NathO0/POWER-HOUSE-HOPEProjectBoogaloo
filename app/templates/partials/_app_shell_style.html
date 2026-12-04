@@ -1,0 +1,35 @@
+<style>
+  /* Layout of the signed-in screens: a sidebar and the page. Colours come from the page, so UIX can restyle freely. */
+  .app-shell { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; max-width: 70rem; margin: 1.5rem auto 3rem; padding: 0 1rem; align-items: start; }
+  @media (max-width: 52rem) { .app-shell { grid-template-columns: 1fr; gap: 1rem; } }
+  .app-sidebar { display: flex; flex-direction: column; gap: 0.25rem; }
+  .side-title { margin: 0 0 0.35rem; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.6; }
+  .side-link { display: block; padding: 0.55rem 0.75rem; border-radius: 0.5rem; color: inherit; text-decoration: none; }
+  .side-link:hover, .side-link[aria-current="page"] { background: rgba(128, 128, 128, 0.16); }
+  .side-link[aria-current="page"] { font-weight: 600; }
+  .side-divider { margin: 0.75rem 0; border: 0; border-top: 1px solid rgba(128, 128, 128, 0.25); }
+  .app-main h1 { margin-top: 0; }
+  .tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin-top: 1.25rem; }
+  .tile { display: block; padding: 1.1rem 1.2rem; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 0.75rem; color: inherit; text-decoration: none; }
+  .tile:hover { border-color: currentColor; }
+  .tile h2 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+  .tile p { margin: 0; font-size: 0.9rem; opacity: 0.75; }
+  .rights-table { width: 100%; margin-top: 1rem; border-collapse: collapse; }
+  .rights-table th, .rights-table td { padding: 0.55rem 0.75rem; text-align: left; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+  .rights-table th { font-size: 0.85rem; opacity: 0.75; }
+  .rights-table tr[data-allowed="no"] td { opacity: 0.55; }
+  .empty-state { margin-top: 1.25rem; padding: 1rem 1.2rem; border: 1px dashed rgba(128, 128, 128, 0.5); border-radius: 0.75rem; }
+  .empty-state p { margin: 0; }
+  .list-toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 1.25rem 0 0.75rem; }
+  .list-toolbar input[type="search"] { flex: 1 1 16rem; max-width: 26rem; padding: 0.6rem 0.8rem; font: inherit; }
+  .list-toolbar select { padding: 0.6rem 0.8rem; font: inherit; }
+  .list-summary { margin: 0.5rem 0; opacity: 0.8; }
+  .data-table-wrap { overflow-x: auto; }
+  .data-table { width: 100%; border-collapse: collapse; }
+  .data-table th, .data-table td { padding: 0.6rem 0.75rem; text-align: left; vertical-align: top; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+  .data-table th { font-size: 0.85rem; white-space: nowrap; }
+  .data-table th a { color: inherit; text-decoration: none; opacity: 0.85; }
+  .data-table th a:hover { text-decoration: underline; }
+  .pager { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+  .pager-off { opacity: 0.4; }
+</style>

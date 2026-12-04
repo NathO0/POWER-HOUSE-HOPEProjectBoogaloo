@@ -30,6 +30,7 @@ Sprints: 4 sprints x 2 weeks = 8 weeks
 ## 2. Definition of Done
 
 A task is Done only when all of these are true:
+
 - [X] The work is complete and checked by the author
 - [X] A pull request was opened with the PR template filled in
 - [X] A teammate reviewed and approved the PR
