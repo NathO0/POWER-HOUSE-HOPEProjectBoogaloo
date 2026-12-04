@@ -188,6 +188,7 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S3-DBA-01](#addendum-s3-dba-01-employee-current-job-and-department) | S3-DBA-01 | `20261109000100_employee_current_job.sql` | `employee_job_as_of()`, `employee_current_job` |
 | [S3-DBA-02](#addendum-s3-dba-02-job-history-validation-no-duplicate-effective-dates) | S3-DBA-02 | `20261109000200_job_history_unique_effdate.sql` | `jobhistory_empno_effdate_uq` |
 | [S3-DBA-03](#addendum-s3-dba-03-link-app_userempno-to-employee) | S3-DBA-03 | `20261109000300_link_app_user_to_employee.sql` | `app_user.empno`, `app_user_empno_uq`, `app_user_active` |
+| [S3-DBA-04](#addendum-s3-dba-04-child-record-delete-checks-for-employee-department-and-job) | S3-DBA-04 | `20261110000100_employee_department_job_delete_checks.sql` | `trg_check_children()`, HR delete-check indexes |
 
 ---
 
@@ -2158,3 +2159,266 @@ $$;
 - Only the server, for an Admin or Superadmin, sets the link.
 
 ## END OF ADDENDUM S3-DBA-03
+
+
+---
+
+## ADDENDUM S3-DBA-04: Child-record delete checks for employee, department and job
+
+**Task:** Verify child-record delete checks for employee, department, job.
+**For:** the DB Admin (apply and test), and Developers building HR delete and restore (S3-DEV-04, S3-DEV-05, S3-DEV-06).
+
+### Before you start
+
+- S2-DBA-04 and S3-DBA-03 are applied.
+- `python db/migrate.py status` shows `20261110000100_employee_department_job_delete_checks.sql` as `applied`.
+
+### The rules
+
+A row is "deleted" by setting `is_deleted = true`. The database refuses that while the row still has **active** (not deleted) child rows:
+
+| Parent | Refused while it has active | Allowed when |
+|---|---|---|
+| `employee` | job history, sales, **or a linked account** (`app_user.empno`) | none of those are active |
+| `department` | job history rows that use it | none are active |
+| `job` | job history rows that use it | none are active |
+
+Restoring is never blocked. Hard deletes (`DELETE`) are always refused.
+
+### What this task changes
+
+Checking every table that points to employee, department or job showed the check missed one: **a linked account** (added in S3-DBA-03). Without it, an employee could be deleted while an account still points to them.
+
+| Change | Why |
+|---|---|
+| Employee check now also counts active linked accounts | The missing child |
+| `DETAIL` says what is blocking, e.g. `2 active job history row(s), 16 active sale(s) and 0 active account(s) still exist for this employee.` | The screen can show a useful reason |
+| Indexes `jobhistory_deptcode_ix`, `jobhistory_jobcode_ix`, `sales_empno_ix` | The checks look up job history by department and job, and sales by employee |
+
+The error is the same as for customers and products: code `23503`, constraint `has_active_children`. The customer, product and sales checks are unchanged.
+
+### For Developers: showing the refusal
+
+```js
+try {
+  await withUser(pool, req.session.user.email, (db) =>
+    db.query('update employee set is_deleted = true where empno = $1', [empno])
+  );
+} catch (e) {
+  if (e.code === '23503' && e.constraint === 'has_active_children') {
+    return res.status(409).json({ ok: false, message: 'This employee cannot be deleted yet.', detail: e.detail });
+  }
+  throw e;
+}
+```
+
+- Test **both** `e.code` and `e.constraint`. `23503` is also used for ordinary foreign key errors.
+- Show `e.detail` on screen so the user knows what to remove first.
+- Use `409 Conflict`, not `500`.
+- **To record that someone left, use the separation date, not Delete.** An employee who has made sales can never be deleted, because those sales belong to them (the guide's "two different inactive ideas" box, 2.3). The employee screen should say this.
+
+### Testing deletes: the sample data is almost all protected
+
+| | Count | Deletable right now |
+|---|---|---|
+| Employees | 32 | **0** (all have job history, and 14 also have sales) |
+| Departments | 8 | **0** (all are used) |
+| Jobs | 14 | **1** (`HRS` HR Specialist is unused) |
+
+Real examples of the refusal:
+
+| Try to delete | Message |
+|---|---|
+| Employee `00001` | `Cannot delete employee row: 2 active related record(s) still exist.` Detail: 2 job history, 0 sales, 0 accounts |
+| Employee `00021` | `... 18 active related record(s) ...` Detail: 2 job history, 16 sales, 0 accounts |
+| Department `IT` | `... 7 active related record(s) ...` |
+| Job `SA1` | `... 13 active related record(s) ...` |
+
+To test a successful delete, **create a new employee, department or job** in the screen and delete that one. To delete an employee that has job history, delete its job history rows first.
+
+### Check it worked (DB Admin)
+
+**1. Every table that points to these three is checked.** This lists the foreign keys, so a missing check shows up:
+
+```sql
+select conrelid::regclass as child_table, conname as foreign_key, confrelid::regclass as parent_table
+from pg_constraint
+where contype = 'f' and confrelid in ('employee'::regclass, 'department'::regclass, 'job'::regclass)
+order by parent_table::text, child_table::text;
+```
+
+Expected: **5 rows**:
+
+| child_table | parent_table | Checked by |
+|---|---|---|
+| `jobhistory` | `department` | department check |
+| `app_user` | `employee` | employee check (new) |
+| `jobhistory` | `employee` | employee check |
+| `sales` | `employee` | employee check |
+| `jobhistory` | `job` | job check |
+
+If a sixth row ever appears, a new table points at one of these, and the check in `trg_check_children()` needs a new branch.
+
+**2. The new indexes exist** (expected: 3 rows).
+
+```sql
+select indexname from pg_indexes
+where schemaname = 'public' and indexname in ('jobhistory_deptcode_ix', 'jobhistory_jobcode_ix', 'sales_empno_ix');
+```
+
+**3. Try every case.** This block creates throwaway rows, tries each case, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    result text := '';
+    v_c text;  v_d text;
+    v_emp text;  v_dept text;  v_job text;  v_cust text;
+    v_dept_any text;  v_job_any text;
+begin
+    select min(empno)    into v_emp  from jobhistory where not is_deleted;
+    select min(deptcode) into v_dept from jobhistory where not is_deleted;
+    select min(jobcode)  into v_job  from jobhistory where not is_deleted;
+    select custno        into v_cust from customer where not is_deleted order by custno limit 1;
+    select min(deptcode) into v_dept_any from department;
+    select min(jobcode)  into v_job_any  from job;
+
+    -- 1. an employee that has job history
+    begin
+        update employee set is_deleted = true where empno = v_emp;
+        result := result || E'\n1  employee with job history: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n1  employee with job history: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 2. an employee that has a sale only
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate) values ('ZE006', 'Test', 'Six', 'M', '1990-01-01', '2026-01-01');
+    insert into sales (transno, salesdate, custno, empno) values ('ZS000003', current_date, v_cust, 'ZE006');
+    begin
+        update employee set is_deleted = true where empno = 'ZE006';
+        result := result || E'\n2  employee with a sale: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n2  employee with a sale: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 3. an employee with nothing attached
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate) values ('ZE007', 'Test', 'Seven', 'F', '1990-01-01', '2026-01-01');
+    begin
+        update employee set is_deleted = true where empno = 'ZE007';
+        result := result || E'\n3  employee with nothing attached: deleted (ok)';
+    exception when others then
+        result := result || E'\n3  employee with nothing attached: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 4. an employee whose only job history row is deleted
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate) values ('ZE008', 'Test', 'Eight', 'M', '1990-01-01', '2026-01-01');
+    insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE008', v_job_any, '2026-01-01', 50000, v_dept_any);
+    update jobhistory set is_deleted = true where empno = 'ZE008';
+    begin
+        update employee set is_deleted = true where empno = 'ZE008';
+        result := result || E'\n4  employee whose job history is deleted: deleted (ok)';
+    exception when others then
+        result := result || E'\n4  employee whose job history is deleted: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 5. an employee with a linked account: refused, then allowed once the account is deleted
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate) values ('ZE009', 'Test', 'Nine', 'F', '1990-01-01', '2026-01-01');
+    insert into app_user (email, first_name, last_name, empno) values ('del-1@example.com', 'Del', 'One', 'ZE009');
+    begin
+        update employee set is_deleted = true where empno = 'ZE009';
+        result := result || E'\n5a employee with a linked account: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n5a employee with a linked account: refused [' || v_c || '] ' || v_d;
+    end;
+    update app_user set is_deleted = true where email = 'del-1@example.com';
+    begin
+        update employee set is_deleted = true where empno = 'ZE009';
+        result := result || E'\n5b same employee after the account is deleted: deleted (ok)';
+    exception when others then
+        result := result || E'\n5b same employee after the account is deleted: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 6. a department that is in use
+    begin
+        update department set is_deleted = true where deptcode = v_dept;
+        result := result || E'\n6  department in use: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n6  department in use: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 7. a department nobody uses
+    insert into department (deptcode, deptname) values ('ZD1', 'Test department');
+    begin
+        update department set is_deleted = true where deptcode = 'ZD1';
+        result := result || E'\n7  unused department: deleted (ok)';
+    exception when others then
+        result := result || E'\n7  unused department: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 8. a job that is in use
+    begin
+        update job set is_deleted = true where jobcode = v_job;
+        result := result || E'\n8  job in use: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n8  job in use: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 9. a job nobody uses
+    insert into job (jobcode, jobdesc) values ('ZJ01', 'Test job');
+    begin
+        update job set is_deleted = true where jobcode = 'ZJ01';
+        result := result || E'\n9  unused job: deleted (ok)';
+    exception when others then
+        result := result || E'\n9  unused job: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the editor shows it as an error, which is intended):
+
+| Line | Expected |
+|---|---|
+| 1 | refused `[has_active_children]`, detail with job history rows and 0 accounts |
+| 2 | refused `[has_active_children]`, detail `0 active job history row(s), 1 active sale(s) and 0 active account(s)` |
+| 3 | deleted (ok) |
+| 4 | deleted (ok) |
+| 5a | refused `[has_active_children]`, detail `... 1 active account(s) ...` |
+| 5b | deleted (ok) |
+| 6 | refused `[has_active_children]`, detail `N active job history row(s) still use this department.` |
+| 7 | deleted (ok) |
+| 8 | refused `[has_active_children]`, detail `N active job history row(s) still use this job.` |
+| 9 | deleted (ok) |
+
+If line 5a says `DELETED (wrong)`, the migration is not applied yet.
+
+### Findings from the check
+
+1. **Employees who have made sales cannot be deleted.** All 14 employees with sales are permanently protected unless every one of those sales is deleted first, which would change the sales records. Use the separation date to record that someone left.
+2. **Deleting an employee takes steps.** Remove (soft-delete) their job history rows and any linked account first. The screen should list what is blocking, using `e.detail`.
+3. **Children can still be added under a deleted parent.** A new job history row for a deleted employee, job or department is accepted, and so is linking an account to a deleted employee. The same gap exists for customers and products. The forms should offer active records only (`employee_current_job`, and the active views). A database rule can be a separate task.
+4. **Restore is not checked** against the parent, for the same reason.
+
+### Common errors (S3-DBA-04)
+
+| Error says | Cause |
+|---|---|
+| `Cannot delete employee row: N active related record(s) still exist.` | The rule working as intended. Remove the related rows first. |
+| `Cannot delete department row: ...` or `... job row: ...` | Active job history rows still use it |
+| `Hard delete/truncate not allowed on employee. Use UPDATE ... SET is_deleted = true.` (code `P0001`) | A real `DELETE` was tried. Set `is_deleted = true` instead. |
+| Test line 1 says `DELETED (wrong)` | The employee picked has no active job history. Use one that has. |
+| `column "empno" does not exist` when applying | S3-DBA-03 is not applied. Apply it first. |
+
+### Rules (S3-DBA-04)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- The app must show the reason. A silent failure on the Delete button looks like a bug.
+
+## END OF ADDENDUM S3-DBA-04
