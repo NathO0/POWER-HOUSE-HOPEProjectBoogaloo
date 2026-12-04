@@ -183,6 +183,11 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S2-DBA-02](#addendum-s2-dba-02-current-price-as-of-a-given-date) | S2-DBA-02 | `20261104000200_price_as_of.sql` | `price_as_of()`, `product_current_price` |
 | [S2-DBA-03](#addendum-s2-dba-03-validation-constraints-payterm-unit) | S2-DBA-03 | `20261105000100_require_payterm_and_unit.sql` | `pay_ck`, `unit_ck`, required `payterm` and `unit` |
 | [S2-DBA-04](#addendum-s2-dba-04-child-record-delete-checks-for-customer-and-product) | S2-DBA-04 | `20261105000200_child_delete_check_errors.sql` | `trg_check_children()`, delete-check indexes |
+| [S2-DBA-05](#addendum-s2-dba-05-demo-data-for-customer-product-price-history) | S2-DBA-05 | `20261106000100_demo_data_customer_product_price.sql` | Demo customers, products and price history |
+| [S2-DBA-06](#addendum-s2-dba-06-search-performance-check-and-index-tuning) | S2-DBA-06 | `db/test_search_performance.py` | Search and price-lookup performance check, index tuning |
+| [S3-DBA-01](#addendum-s3-dba-01-employee-current-job-and-department) | S3-DBA-01 | `20261109000100_employee_current_job.sql` | `employee_job_as_of()`, `employee_current_job` |
+| [S3-DBA-02](#addendum-s3-dba-02-job-history-validation-no-duplicate-effective-dates) | S3-DBA-02 | `20261109000200_job_history_unique_effdate.sql` | `jobhistory_empno_effdate_uq` |
+| [S3-DBA-03](#addendum-s3-dba-03-link-app_userempno-to-employee) | S3-DBA-03 | `20261109000300_link_app_user_to_employee.sql` | `app_user.empno`, `app_user_empno_uq`, `app_user_active` |
 
 ---
 
@@ -1360,3 +1365,796 @@ If the refusals show `[P0001]` instead of `[23503]`, the migration is not applie
 - The app must show the reason. A silent failure on the Delete button looks like a bug.
 
 ## END OF ADDENDUM S2-DBA-04
+
+
+---
+
+## ADDENDUM S2-DBA-05: Demo data for customer, product, price history
+
+**Task:** Demo data for customer, product, price history.
+**For:** the DB Admin (apply and check). Testers use `SPRINT2_TEST_DATA_ASSUMPTIONS.md`.
+
+### Before you start
+
+- S2-DBA-03 and S2-DBA-04 are applied.
+- `python db/migrate.py status` shows `20261106000100_demo_data_customer_product_price.sql` as `applied`.
+
+### What it adds
+
+The sample data stays as the base. This file adds only the cases the sample data cannot show:
+
+| Case | Added |
+|---|---|
+| Deleted customer and product (Restore, Inactive tab) | `D0004`, `DM0004` |
+| Customers and products that can be deleted | `D0001` to `D0003`, `D0005` to `D0008`, `DM0006`, `DM0008` |
+| A product with no price (dash) | `DM0004`, `DM0006` |
+| A future-dated price | `DM0001` (14.50 from 2027-01-01) |
+| A product with several prices, one deleted | `DM0007` |
+| Units `ltr`, `pkg`, `mtr` | `DM0003`, `DM0004` and `DM0008`, `DM0005` |
+| `%` and `_` in a name (search escaping) | `D0006`, `D0007` |
+| Longest allowed values | `D0008` (name 20, address 50), `DM0008` (description 30) |
+
+Codes start with `D` and `DM` so they are easy to tell apart from the sample data. All names are fictional. No sales are added.
+
+### Check it worked (right after applying)
+
+```sql
+select 'customers' as what, count(*) filter (where not is_deleted) as active,
+       count(*) filter (where is_deleted) as inactive, count(*) as total from customer
+union all
+select 'products', count(*) filter (where not is_deleted), count(*) filter (where is_deleted), count(*) from product
+union all
+select 'price rows', count(*) filter (where not is_deleted), count(*) filter (where is_deleted), count(*) from pricehist;
+```
+
+Expected: customers **89 / 1 / 90**, products **64 / 1 / 65**, price rows **89 / 1 / 90**. These numbers only hold until someone changes the data.
+
+```sql
+select price_as_of('DM0001', '2026-11-05') as widget_now,        -- 13.75
+       price_as_of('DM0001', '2027-01-01') as widget_2027,       -- 14.50
+       price_as_of('DM0007', '2026-11-05') as test_item,         -- 12.00 (the deleted 99.00 is ignored)
+       price_as_of('DM0006', '2026-11-05') as no_price;          -- NULL
+```
+
+### Good to know
+
+- **Rows cannot be hard-deleted**, so these rows stay. Keep the demo set small, and add more only through a new migration.
+- **The future price goes stale.** After 2027-01-01, `DM0001`'s current price becomes 14.50, and the Testers' expected values change.
+- **The guide's names and values were adjusted** to what the database allows: Prepaid became `COD`, Net 15 became `30D`, "can" became `ltr`, "pair" became `pkg`, "pcs" became `pc`, "meter" became `mtr`.
+- **The stamp reads `system`** (like the sample data), because the file sets the audit name for its own transaction.
+
+### Common errors (S2-DBA-05)
+
+| Error says | Cause |
+|---|---|
+| violates check constraint `pay_ck` or `unit_ck` | A value outside the allowed list |
+| `null value in column "payterm"` (or `unit`) | A row has no value (S2-DBA-03 makes them required) |
+| The counts differ from the table above | Someone changed the data after the file was applied |
+
+### Rules (S2-DBA-05)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Never put real people or real company data in demo data.
+
+## END OF ADDENDUM S2-DBA-05
+
+
+---
+
+## ADDENDUM S2-DBA-06: Search performance check and index tuning
+
+**Task:** Search performance check and index tuning.
+**For:** the DB Admin (run the check and decide), and Developers building the customer and product lists (S2-DEV-01, S2-DEV-04).
+
+### Before you start
+
+- S2-DBA-01 and S2-DBA-02 are applied (the indexes this check measures).
+- Your `.env` has `DATABASE_URL`, and the virtual environment is active.
+
+### Why a special check is needed
+
+The real tables hold a few dozen rows, which is too few for PostgreSQL to use an index. It reads the whole table, because that is faster at that size. So an `explain` on the real tables proves nothing. The check below tests the **same indexes on a realistic amount of generated data** instead.
+
+### Run it
+
+```bash
+python db/test_search_performance.py
+```
+
+Use `--rows 20000` if your connection times out (the default is 50000 customers, 25000 products and 75000 prices).
+
+What it does:
+1. Makes **temporary copies** of `customer`, `product` and `pricehist`, with the same columns and the **same indexes copied from the real tables**.
+2. Fills them with generated rows and analyzes them.
+3. Times the search queries twice: once as PostgreSQL normally plans them, and once with index scans forbidden.
+4. **Rolls everything back.** Nothing is saved, and the real tables are never touched.
+
+### Reading the result
+
+```
+test                                              indexes   no index   faster   index used?
+customer search, rare text '...'                    0.8ms     40.0ms      50x   yes
+...
+PASS  A rare customer search uses an index
+PASS  The price lookup for a product list uses the price index
+INFO  A 1-character search did NOT use an index (trigram indexes need at least 3 characters).
+```
+
+The numbers above are only an example of the layout. Timings depend on your Supabase plan, so compare the **"indexes" and "no index" columns with each other**, not with another machine.
+
+| Row | Healthy result |
+|---|---|
+| Customer or product search, rare text | Index used, much faster than "no index" |
+| Search with no match (`zzz`) | Index used. It is the biggest win: PostgreSQL rules out every row without reading them. |
+| Search with 3 characters | Index used |
+| Search with 1 character | **Index not used, and that is expected.** A trigram index needs at least 3 characters. |
+| Product list: price for 50 products | Index used (`pricehist_prodcode_effdate_ix`) |
+
+The script exits with code 0 when the two PASS checks pass, and 1 when one fails.
+
+### What to do with the result
+
+| You see | It means | Do this |
+|---|---|---|
+| FAIL: rare search does not use an index | An index is missing, or the query searches a column that has none | Run check 1 of the S2-DBA-01 addendum. Ask the Developers for the exact search SQL and compare its columns with the indexed ones. |
+| FAIL: price lookup does not use the index | `pricehist_prodcode_effdate_ix` is missing, or the query changed shape | Confirm the index exists, and make sure the Developers call `price_as_of()` |
+| 1-character search is slow | Expected | Ask the Developers to require **at least 3 characters** before searching |
+| Everything is fast even with "no index" | The generated data is too small for your server | Run with a larger `--rows` |
+
+### Advice for Developers
+
+- **Require at least 3 characters** before running the search, and say so in the box ("Type at least 3 characters").
+- **Wait for a pause in typing** (about 300 milliseconds) before sending a search, so each keystroke does not run a query.
+- **Page the results** (for example 50 at a time) instead of loading every row.
+- **Search only the indexed columns:** customer number, name, address; product code, description. Do not wrap a column in a function (such as `lower(custname)`), because that defeats the index. `ilike` already ignores capitals.
+- Escape `%` and `_` in what the user types (see the S2-DBA-01 addendum).
+
+### Keep an eye on the real indexes (DB Admin)
+
+After the screens have been used for a while, check which indexes are actually used, and how big they are:
+
+```sql
+select s.relname as table_name, s.indexrelname as index_name, s.idx_scan as times_used,
+       pg_size_pretty(pg_relation_size(s.indexrelid)) as size
+from pg_stat_user_indexes s
+where s.schemaname = 'public'
+  and s.indexrelname in ('customer_custno_trgm_ix', 'customer_custname_trgm_ix', 'customer_address_trgm_ix',
+                         'product_prodcode_trgm_ix', 'product_description_trgm_ix',
+                         'pricehist_prodcode_effdate_ix', 'sales_custno_ix', 'salesdetail_prodcode_ix')
+order by s.relname, s.indexrelname;
+```
+
+- **`times_used` is 0 after weeks of real use:** the index is not helping. It can be dropped with a new migration, which also saves work on every insert and update.
+- **Trigram indexes are large and add cost to every write.** They are worth it only on columns people really search. If the team does not search by customer number or product code, drop those two.
+- While the data is small, `times_used` stays low even for useful indexes, so judge by the performance check above, not by this query alone.
+
+### Good to know
+
+- The check uses **random generated text**, not your real names. Real data is less evenly spread, so treat the results as a guide to whether an index is used, not as exact timings.
+- Run it again **once the Developers' screens exist**, and compare the queries they really run with the ones in the script.
+- After a large bulk load into the real tables, run `analyze customer;` (and the same for the other tables) so PostgreSQL knows the new sizes.
+
+### Common errors (S2-DBA-06)
+
+| Error says | Cause |
+|---|---|
+| `DATABASE_URL is missing` | `.env` does not exist, or the file is not in the repo's top folder |
+| `relation "customer" does not exist` | The base migrations are not applied. Run `python db/migrate.py`. |
+| `canceling statement due to statement timeout` | Too many rows for your connection. Run with `--rows 20000`. |
+| `permission denied to create temporary tables` | The connection is not the project owner. Use the DB Admin's `DATABASE_URL`. |
+| FAIL lines even with the S2-DBA-01 indexes applied | See the table above. The indexes may be missing from the real tables. |
+
+### Rules (S2-DBA-06)
+
+- Never add or drop an index by hand in the dashboard. Use a migration.
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Put the result table in the PR description, so the decision is on record.
+
+## END OF ADDENDUM S2-DBA-06
+
+
+---
+
+## ADDENDUM S3-DBA-01: Employee current job and department
+
+**Task:** Views/queries: employee current job and department.
+**For:** the DB Admin (apply and check), and Developers building the HR screens (S3-DEV-03, S3-DEV-04, S3-DEV-07).
+
+### Before you start
+
+- The base tables from S1-DBA-02 and the audit/soft-delete columns are applied.
+- `python db/migrate.py status` shows `20261109000100_employee_current_job.sql` as `applied`.
+
+### What it adds
+
+| Object | What it does |
+|---|---|
+| `employee_job_as_of(empno, date)` | The job and department that apply to one employee on one date |
+| `employee_current_job` (view) | Active employees with their job and department today |
+
+### The rule
+
+The job on a date is the row of that employee's **job history** with the **newest effective date on or before that date** (guide 3.5).
+
+| Situation | Result |
+|---|---|
+| A change starts exactly on the date | The new job (the date is included) |
+| A change is dated in the future | Ignored until its date arrives |
+| The newest job history row was soft-deleted | Ignored, so the one before it applies |
+| The date is before the employee's first job | No row (the view shows empty job columns) |
+| The employee has left (separation date) | The last job held still shows |
+| No date given | Today in the Philippines (Asia/Manila time) |
+
+The view has **no salary column on purpose.** Salary is part of the job history and is shown only to users with the View Job History right (S3-DEV-08).
+
+### For Developers: how to use it
+
+```sql
+-- Employee list for the User role (active employees, job today)
+select empno, lastname, firstname, jobdesc, deptname, job_since, hiredate, sepdate
+from employee_current_job
+where lastname ilike $1 or firstname ilike $1 or empno ilike $1
+order by lastname, firstname;
+
+-- Employee list for Admins (all rows, including deleted)
+select e.empno, e.lastname, e.firstname, e.is_deleted, e.stamp, j.jobdesc, j.deptname
+from employee e
+left join lateral employee_job_as_of(e.empno) j on true
+order by e.lastname, e.firstname;
+
+-- One employee's job and department today (profile header, S3-DEV-07)
+select * from employee_job_as_of($1);
+
+-- The same employee on any date
+select * from employee_job_as_of($1, $2);
+```
+
+Rules:
+- Show empty job columns as a dash. A newly created employee has no job until the first job history row is added.
+- Do not read salary from these objects. Read it from `jobhistory`, and only when the user has the View Job History right (`hr.jhView`).
+- Do not work out the current job in app code. Call the function, so every screen and report agrees.
+
+### Check it worked (DB Admin)
+
+**1. Every employee has a job today** (expected: `32` and `0`).
+
+```sql
+select count(*) as employees, count(*) filter (where jobcode is null) as without_job
+from employee_current_job;
+```
+
+**2. Four sample employees.**
+
+```sql
+select empno, lastname, firstname, jobcode, jobdesc, deptcode, deptname, job_since
+from employee_current_job where empno in ('00001', '00007', '00011', '00015') order by empno;
+```
+
+| empno | Name | Job | Department | Since |
+|---|---|---|---|---|
+| 00001 | Smith, John | PR2 Programmer 2 | IT Information Tech | 2010-12-01 |
+| 00007 | Jenskin, Floyd | VP Vice president | IT Information Tech | 2011-03-31 |
+| 00011 | Davis, Tom | PRES President | EXC Executive | 2010-06-30 |
+| 00015 | Zulueta, Maggie | SA1 Sales Agent 1 | BR1 Sales Branch 1 | 2010-07-05 (left 2011-03-30; the last job still shows) |
+
+**3. A job that changes over time.** Employee `00007` was an Analyst, then a Manager, then a Vice president.
+
+```sql
+select * from employee_job_as_of('00007', '2010-05-29');   -- no row (before the first job)
+select * from employee_job_as_of('00007', '2011-01-01');   -- ANYS Analyst, IT, since 2010-05-30
+select * from employee_job_as_of('00007', '2011-01-02');   -- MGR Manager, IT, since 2011-01-02
+```
+
+**4. Edge-case test.** It makes a throwaway employee with four job history rows, tries seven dates, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    v_j1 text;  v_j2 text;  v_d1 text;  v_d2 text;
+    d date;     v_job text; v_dept text;
+    v_n int;    result text := '';
+begin
+    select min(jobcode)  into v_j1 from job;         select max(jobcode)  into v_j2 from job;
+    select min(deptcode) into v_d1 from department;  select max(deptcode) into v_d2 from department;
+
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate)
+    values ('ZE001', 'Test', 'Case', 'M', '1990-01-01', '2026-01-01');
+
+    insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values
+        ('ZE001', v_j1, '2026-01-01', 50000, v_d1),
+        ('ZE001', v_j2, '2026-06-01', 60000, v_d2),
+        ('ZE001', v_j1, '2026-09-01', 99999, v_d1),     -- entered by mistake, deleted below
+        ('ZE001', v_j1, '2027-01-01', 70000, v_d2);     -- a future change
+    update jobhistory set is_deleted = true where empno = 'ZE001' and effdate = '2026-09-01';
+
+    foreach d in array array['2025-12-31', '2026-01-01', '2026-05-31', '2026-06-01',
+                             '2026-10-01', '2026-12-31', '2027-01-01']::date[]
+    loop
+        select jobcode, deptcode into v_job, v_dept from employee_job_as_of('ZE001', d);
+        result := result || E'\n' || d::text || '  ->  '
+               || coalesce(case v_job  when v_j1 then 'job1'  when v_j2 then 'job2'  end, 'none') || ' / '
+               || coalesce(case v_dept when v_d1 then 'dept1' when v_d2 then 'dept2' end, 'none');
+    end loop;
+
+    select count(*) into v_n from employee_current_job where empno = 'ZE001';
+    result := result || E'\nrows for this employee in the view: ' || v_n;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the editor shows it as an error, which is intended):
+
+| As of | Result | Why |
+|---|---|---|
+| 2025-12-31 | none / none | Before the first job |
+| 2026-01-01 | job1 / dept1 | The first change starts on this date |
+| 2026-05-31 | job1 / dept1 | Still the first job |
+| 2026-06-01 | job2 / dept2 | The second change starts on this date |
+| 2026-10-01 | job2 / dept2 | The deleted 2026-09-01 row is ignored |
+| 2026-12-31 | job2 / dept2 | The 2027 change has not started |
+| 2027-01-01 | job1 / dept2 | The future change starts on this date |
+
+The last line should say `rows for this employee in the view: 1`.
+
+### Good to know
+
+- **Dates in the sample data are all old** (the latest job change is 2012-06-30), so today's job is simply each employee's last row. The HR demo data (S3-DBA-05) adds a future change to show the difference.
+- **Duplicate dates.** Two job history rows with the same employee and date but different jobs are allowed today. The function picks the higher job code so the result is stable. S3-DBA-02 adds the rule that stops them.
+- **Deleted employees are not in the view.** Admins read the `employee` table and call the function (see the Admin example above).
+- **Search speed.** The lookup reads one employee's job history, a handful of rows. The index added in S3-DBA-02 (employee and date, active rows only) also serves this lookup, and S3-DBA-06 will check whether anything more is needed.
+
+### Common errors (S3-DBA-01)
+
+| Error says | Cause |
+|---|---|
+| `function employee_job_as_of(...) does not exist` | The migration is not applied, or the call passes the wrong types. Pass a text employee number and a date. |
+| `permission denied for function employee_job_as_of` | The call came through Supabase's public API. Use the server's `DATABASE_URL` connection. |
+| An employee shows empty job columns | They have no job history on or before that date, or all their rows are soft-deleted |
+| Test block: `duplicate key value` on `ZE001` | An earlier test row was committed by mistake. Soft-delete it and use a different code. |
+
+### Rules (S3-DBA-01)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Job logic lives in the database. Do not rewrite it in app code.
+- Do not add salary to the view. Salary visibility is enforced by the server with the View Job History right.
+
+## END OF ADDENDUM S3-DBA-01
+
+
+---
+
+## ADDENDUM S3-DBA-02: Job history validation (no duplicate effective dates)
+
+**Task:** Job history validation (no duplicate effective dates).
+**For:** the DB Admin (apply and test), and Developers building the job history screens (S3-DEV-06, S3-DEV-07).
+
+### Before you start
+
+- S3-DBA-01 is applied.
+- Run the pre-check below. It must return no rows.
+- `python db/migrate.py status` shows `20261109000200_job_history_unique_effdate.sql` as `applied`.
+
+```sql
+select empno, effdate, count(*) as rows_on_that_date
+from jobhistory where not is_deleted
+group by empno, effdate having count(*) > 1;
+```
+
+The sample data has no such rows. If Developers or Testers have already added job history through the screens, check again. If rows appear, the migration stops and lists them, and nothing is applied. Correct or soft-delete the extra rows first.
+
+### The rule
+
+An employee can have **only one active job history row on a given date.**
+
+| Situation | Result |
+|---|---|
+| Same employee, same date, a different job | **Refused** (this was allowed before) |
+| Same employee, a different date | Accepted |
+| A different employee, the same date | Accepted |
+| Editing a row's date onto a date another active row uses | **Refused** |
+| Deleting a row, then adding another row on its date | Accepted (a deleted row frees its date) |
+| Restoring a deleted row whose date is now used by another active row | **Refused** |
+
+### For Developers: the two errors to handle
+
+Both come as error code `23505`. Tell them apart by the constraint name:
+
+```js
+try {
+  await withUser(pool, req.session.user.email, (db) =>
+    db.query('insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ($1, $2, $3, $4, $5)', [...])
+  );
+} catch (e) {
+  if (e.code === '23505' && e.constraint === 'jobhistory_empno_effdate_uq') {
+    return fieldError('effdate', 'This employee already has a job record starting on that date. Edit that record, or choose a different date.');
+  }
+  if (e.code === '23505' && e.constraint === 'jobhistory_pkey') {
+    return fieldError('effdate', 'A deleted record with the same job and date exists. Restore it instead of adding a new one.');
+  }
+  throw e;
+}
+```
+
+- `jobhistory_empno_effdate_uq` is the new rule.
+- `jobhistory_pkey` appears when a **deleted** row has the same employee, job **and** date. Deleted rows still hold their key, so the screen should offer to restore (or edit) the deleted row.
+- Show the same messages for **Edit** (changing a date) and **Restore**.
+- Check in the app first, so users rarely see these errors: when the form's date is chosen, look for an existing active row for that employee on that date.
+
+### Check it worked (DB Admin)
+
+**1. The rule exists** (expected: 1 row).
+
+```sql
+select indexname, indexdef from pg_indexes
+where schemaname = 'public' and indexname = 'jobhistory_empno_effdate_uq';
+```
+
+**2. Try every case.** This block makes two throwaway employees, tries ten steps, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    v_j1 text;  v_j2 text;  v_d text;  v_c text;
+    result text := '';
+begin
+    select min(jobcode)  into v_j1 from job;
+    select max(jobcode)  into v_j2 from job;
+    select min(deptcode) into v_d  from department;
+
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate) values
+        ('ZE002', 'Test', 'One', 'M', '1990-01-01', '2026-01-01'),
+        ('ZE003', 'Test', 'Two', 'F', '1990-01-01', '2026-01-01');
+
+    -- 1. first row
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE002', v_j1, '2026-01-01', 50000, v_d);
+        result := result || E'\n1  first row: accepted';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n1  first row: REFUSED (wrong) [' || v_c || ']';
+    end;
+
+    -- 2. same employee, same date, different job
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE002', v_j2, '2026-01-01', 60000, v_d);
+        result := result || E'\n2  same date, other job: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n2  same date, other job: refused [' || v_c || ']';
+    end;
+
+    -- 3. the identical row again
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE002', v_j1, '2026-01-01', 50000, v_d);
+        result := result || E'\n3  identical row: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n3  identical row: refused [' || v_c || ']';
+    end;
+
+    -- 4. a different date for the same employee
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE002', v_j2, '2026-06-01', 60000, v_d);
+        result := result || E'\n4  different date: accepted';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n4  different date: REFUSED (wrong) [' || v_c || ']';
+    end;
+
+    -- 5. another employee on the same date as step 1
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE003', v_j1, '2026-01-01', 50000, v_d);
+        result := result || E'\n5  other employee, same date: accepted';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n5  other employee, same date: REFUSED (wrong) [' || v_c || ']';
+    end;
+
+    -- 6. edit a row's date onto a date another row already uses
+    begin
+        update jobhistory set effdate = '2026-01-01' where empno = 'ZE002' and jobcode = v_j2 and effdate = '2026-06-01';
+        result := result || E'\n6  edit a date onto a used date: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n6  edit a date onto a used date: refused [' || v_c || ']';
+    end;
+
+    -- 7. delete the first row, then add another job on its date
+    update jobhistory set is_deleted = true where empno = 'ZE002' and jobcode = v_j1 and effdate = '2026-01-01';
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE002', v_j2, '2026-01-01', 60000, v_d);
+        result := result || E'\n7  after deleting the first row, other job on its date: accepted';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n7  after deleting the first row, other job on its date: REFUSED (wrong) [' || v_c || ']';
+    end;
+
+    -- 8. restore the deleted row (its date is now used)
+    begin
+        update jobhistory set is_deleted = false where empno = 'ZE002' and jobcode = v_j1 and effdate = '2026-01-01';
+        result := result || E'\n8  restore onto a used date: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n8  restore onto a used date: refused [' || v_c || ']';
+    end;
+
+    -- 9. add, delete, then add the same job and date again
+    insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE003', v_j1, '2026-06-01', 50000, v_d);
+    update jobhistory set is_deleted = true where empno = 'ZE003' and jobcode = v_j1 and effdate = '2026-06-01';
+    begin
+        insert into jobhistory (empno, jobcode, effdate, salary, deptcode) values ('ZE003', v_j1, '2026-06-01', 50000, v_d);
+        result := result || E'\n9  same job and date as a deleted row: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n9  same job and date as a deleted row: refused [' || v_c || ']';
+    end;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the editor shows it as an error, which is intended):
+
+| Step | Expected |
+|---|---|
+| 1 | accepted |
+| 2 | refused `[jobhistory_empno_effdate_uq]` |
+| 3 | refused (either `[jobhistory_pkey]` or `[jobhistory_empno_effdate_uq]` is correct, since the row breaks both) |
+| 4 | accepted |
+| 5 | accepted |
+| 6 | refused `[jobhistory_empno_effdate_uq]` |
+| 7 | accepted |
+| 8 | refused `[jobhistory_empno_effdate_uq]` |
+| 9 | refused `[jobhistory_pkey]` |
+
+If step 2 says `ACCEPTED (wrong)`, the migration is not applied yet.
+
+### Good to know
+
+- **Deleting frees a date, but not the key.** A deleted row still holds its employee + job + date key. Adding the same job on the same date fails (step 9). Restore or edit the deleted row instead.
+- **Restoring can fail** when another active row now uses the date (step 8). The screen should say so.
+- **What this task does not check.** The sample data already follows these rules, but the database does not enforce them, and the task does not ask for them:
+  - A job history date must not be before the hire date (no row breaks this today).
+  - A job history date must not be after the separation date (none do).
+  - The first row starts on the hire date (true for all 32 employees).
+
+  If the team wants any of these enforced, ask for a separate task. The first two are simple to add. The third needs care, because new employees are created before their first job row.
+- **Salary** already has a rule: it cannot be negative (`salary_ck`).
+- The new index also speeds up the lookup in `employee_job_as_of()` (S3-DBA-01), because it lists an employee's active rows by date.
+
+### Common errors (S3-DBA-02)
+
+| Error says | Cause |
+|---|---|
+| `Cannot add the rule: these employees have more than one active job history row on the same date` | Existing duplicates. The message lists them. Correct or soft-delete the extra rows, then apply the migration again. |
+| duplicate key ... `jobhistory_empno_effdate_uq` | Another active row for that employee uses that date |
+| duplicate key ... `jobhistory_pkey` | A deleted row with the same employee, job and date exists. Restore it. |
+| Test block: `duplicate key value` on `ZE002` | An earlier test row was committed by mistake. Soft-delete it and use a different code. |
+
+### Rules (S3-DBA-02)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Validate in the form first. The database is the safety net.
+
+## END OF ADDENDUM S3-DBA-02
+
+
+---
+
+## ADDENDUM S3-DBA-03: Link app_user.empno to employee
+
+**Task:** Link `app_user.empno` to employee.
+**For:** the DB Admin (apply and test), and Developers working on User Management and later screens that need to know which employee a user is.
+
+### Before you start
+
+- S1-DBA-03 (`app_user`) and S3-DBA-02 are applied.
+- `python db/migrate.py status` shows `20261109000300_link_app_user_to_employee.sql` as `applied`.
+
+### What it adds
+
+| Change | Detail |
+|---|---|
+| `app_user.empno` | The employee this account belongs to. **Optional.** |
+| Foreign key `app_user_empno_fk` | The employee must exist |
+| Unique rule `app_user_empno_uq` | An employee can have **only one active account** |
+| `app_user_active` (view) | Now also shows `empno`. It still never shows `password_hash`. |
+
+### The rules (decisions made for the team)
+
+| Question | Decision |
+|---|---|
+| Must every account be linked? | **No.** The team's superadmin accounts, and any user an Admin has not linked yet, have an empty `empno`. |
+| Can two accounts point to the same employee? | **No**, if both are active |
+| What if the account is deleted? | It frees the employee, so another account can be linked |
+| Can a deleted account be restored? | Only if no other active account is linked to that employee now |
+| Can an account be linked to a deleted employee? | The database allows it, so the Admin screen should offer **active employees only** |
+| Who may set the link? | Admin and Superadmin only. This is checked in the server, never by the browser. |
+| Is an employee with a linked account protected from deletion? | Handled in S3-DBA-04 |
+
+Tell the team if any of these should change. They can all be reversed with a new migration.
+
+### For Developers
+
+**Who may set the link.** A user must never be able to choose their own employee. The link will later decide whose sales a user records, so only an Admin or Superadmin may set or change it.
+
+**The employee drop-down** (active employees without an account yet):
+
+```sql
+select e.empno, e.lastname, e.firstname
+from employee e
+where not e.is_deleted
+  and not exists (select 1 from app_user u where u.empno = e.empno and not u.is_deleted)
+order by e.lastname, e.firstname;
+```
+
+**The User Management list** (show the employee's name next to the account):
+
+```sql
+select u.user_id, u.email, u.role_code, u.account_status, u.is_blocked, u.empno, e.lastname, e.firstname
+from app_user_active u
+left join employee e on e.empno = u.empno
+order by u.email;
+```
+
+**Setting the link.** Use the transaction helper from the S1-DBA-06 addendum, and handle the two errors:
+
+```js
+try {
+  await withUser(pool, req.session.user.email, (db) =>
+    db.query('update app_user set empno = $1 where user_id = $2', [empno || null, userId])
+  );
+} catch (e) {
+  if (e.code === '23505' && e.constraint === 'app_user_empno_uq') {
+    return fieldError('empno', 'That employee already has an account.');
+  }
+  if (e.code === '23503' && e.constraint === 'app_user_empno_fk') {
+    return fieldError('empno', 'That employee does not exist.');
+  }
+  throw e;
+}
+```
+
+- Send `null` (not an empty string) to clear the link.
+- The same two errors can appear when **restoring** an account.
+
+### Check it worked (DB Admin)
+
+**1. The column, the rule and the view.**
+
+```sql
+select column_name, data_type, character_maximum_length, is_nullable
+from information_schema.columns
+where table_schema = 'public' and table_name = 'app_user' and column_name = 'empno';   -- varchar(5), YES
+
+select conname from pg_constraint where conname = 'app_user_empno_fk';                  -- 1 row
+select indexname from pg_indexes where indexname = 'app_user_empno_uq';                 -- 1 row
+
+select column_name from information_schema.columns
+where table_schema = 'public' and table_name = 'app_user_active' and column_name in ('empno', 'password_hash');   -- only empno
+```
+
+**2. Existing accounts are untouched** (all `empno` values are empty until someone links them):
+
+```sql
+select count(*) as accounts, count(empno) as linked from app_user;
+```
+
+**3. Try every case.** This block makes a throwaway employee and accounts, tries eight steps, and cancels itself, so nothing is saved. Run it as one block:
+
+```sql
+do $$
+declare
+    v_c text;  v_e text;  result text := '';
+begin
+    insert into employee (empno, lastname, firstname, gender, birthdate, hiredate)
+    values ('ZE004', 'Test', 'Four', 'M', '1990-01-01', '2026-01-01');
+
+    -- 1. an account with no link
+    begin
+        insert into app_user (email, first_name, last_name) values ('link-1@example.com', 'A', 'One');
+        result := result || E'\n1  account without a link: accepted';
+    exception when others then
+        result := result || E'\n1  account without a link: REFUSED (wrong) [' || SQLSTATE || ']';
+    end;
+
+    -- 2. an account linked to the employee
+    begin
+        insert into app_user (email, first_name, last_name, empno) values ('link-2@example.com', 'B', 'Two', 'ZE004');
+        result := result || E'\n2  linked account: accepted';
+    exception when others then
+        result := result || E'\n2  linked account: REFUSED (wrong) [' || SQLSTATE || ']';
+    end;
+
+    -- 3. a second account for the same employee
+    begin
+        insert into app_user (email, first_name, last_name, empno) values ('link-3@example.com', 'C', 'Three', 'ZE004');
+        result := result || E'\n3  second account, same employee: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n3  second account, same employee: refused [' || v_c || ']';
+    end;
+
+    -- 4. a link to an employee that does not exist
+    begin
+        insert into app_user (email, first_name, last_name, empno) values ('link-4@example.com', 'D', 'Four', 'ZZZZZ');
+        result := result || E'\n4  unknown employee: ACCEPTED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n4  unknown employee: refused [' || v_c || ']';
+    end;
+
+    -- 5. a second account with no link (empty values do not count as duplicates)
+    begin
+        insert into app_user (email, first_name, last_name) values ('link-5@example.com', 'E', 'Five');
+        result := result || E'\n5  another account without a link: accepted';
+    exception when others then
+        result := result || E'\n5  another account without a link: REFUSED (wrong) [' || SQLSTATE || ']';
+    end;
+
+    -- 6. delete the first linked account, then link another one to the employee
+    update app_user set is_deleted = true where email = 'link-2@example.com';
+    begin
+        insert into app_user (email, first_name, last_name, empno) values ('link-6@example.com', 'F', 'Six', 'ZE004');
+        result := result || E'\n6  after deleting the first linked account, link another: accepted';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n6  after deleting the first linked account, link another: REFUSED (wrong) [' || v_c || ']';
+    end;
+
+    -- 7. restore the deleted account (the employee is now linked elsewhere)
+    begin
+        update app_user set is_deleted = false where email = 'link-2@example.com';
+        result := result || E'\n7  restore onto a linked employee: ACCEPTED (wrong)';
+    exception when unique_violation then
+        get stacked diagnostics v_c = constraint_name;
+        result := result || E'\n7  restore onto a linked employee: refused [' || v_c || ']';
+    end;
+
+    -- 8. the view shows the link
+    select empno into v_e from app_user_active where email = 'link-6@example.com';
+    result := result || E'\n8  empno shown by app_user_active: ' || coalesce(v_e, 'NULL');
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the editor shows it as an error, which is intended):
+
+| Step | Expected |
+|---|---|
+| 1 | accepted |
+| 2 | accepted |
+| 3 | refused `[app_user_empno_uq]` |
+| 4 | refused `[app_user_empno_fk]` |
+| 5 | accepted |
+| 6 | accepted |
+| 7 | refused `[app_user_empno_uq]` |
+| 8 | `ZE004` |
+
+### Good to know
+
+- **A deleted employee can still be linked.** The database cannot compare two tables in a simple rule. The Admin screen must offer active employees only (the drop-down above does). The same gap exists elsewhere, for example a sale for a deleted customer.
+- **A separated employee can still have an account.** Nothing links the separation date to the account. Blocking or deleting the account of someone who left is an Admin decision.
+- **The link carries no rights.** It only says which employee the account is. Rights still come from the role and the Rights dialog.
+- **No audit logging yet.** Changes to `empno` update the account's stamp (`EDIT <who>`), but `audit_log` is not attached to `app_user`. That is still an open decision.
+
+### Common errors (S3-DBA-03)
+
+| Error says | Cause |
+|---|---|
+| duplicate key ... `app_user_empno_uq` | Another active account is linked to that employee |
+| violates foreign key ... `app_user_empno_fk` | There is no employee with that number |
+| `value too long for type character varying(5)` | The employee number has more than 5 characters |
+| Test block: `duplicate key value` on `link-1@example.com` | An earlier test row was committed by mistake. Soft-delete it and use a different email. |
+
+### Rules (S3-DBA-03)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Only the server, for an Admin or Superadmin, sets the link.
+
+## END OF ADDENDUM S3-DBA-03
