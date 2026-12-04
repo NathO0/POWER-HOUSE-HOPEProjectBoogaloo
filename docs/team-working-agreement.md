@@ -30,13 +30,13 @@ Sprints: 4 sprints x 2 weeks = 8 weeks
 ## 2. Definition of Done
 
 A task is Done only when all of these are true:
-- [ ] The work is complete and checked by the author
-- [ ] A pull request was opened with the PR template filled in
-- [ ] A teammate reviewed and approved the PR
-- [ ] The PR is merged into `main`
-- [ ] The PR link is pasted in the Task Plan sheet and the status is set to Merged
-- [ ] No passwords or secrets are in the repo
-- [ ] The PR is linked to its issue, and the issue and PR both have an assignee
+- [X] The work is complete and checked by the author
+- [X] A pull request was opened with the PR template filled in
+- [X] A teammate reviewed and approved the PR
+- [X] The PR is merged into `main`
+- [X] The PR link is pasted in the Task Plan sheet and the status is set to Merged
+- [X] No passwords or secrets are in the repo
+- [X] The PR is linked to its issue, and the issue and PR both have an assignee
 
 ## 3. Role Guide
 
