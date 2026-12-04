@@ -1,6 +1,6 @@
 # Sprint 2 Review and Retrospective Report
 
-**Sprint:** 2 (Weeks 3-4)  **Date:** [date of review]  **Scrum Master:** Russ Brian B. Vestil
+**Sprint:** 2 (Weeks 3-4)  **Date:** December 4, 2026  **Scrum Master:** Russ Brian B. Vestil
 
 ## 1. Sprint Review
 
@@ -25,7 +25,7 @@
 - Developer: S2-DEV-02 to DEV-08 (customer form, soft delete, product screens, price history, rights checks)
 - Tester: S2-TST-01 to TST-06, plus S1-TST-01 to TST-06 from Sprint 1
 - UI/UX Designer: S2-UIX-01 to UIX-05, plus S1-UIX-05 from Sprint 1
-- Scrum Master: S2-SM-04 and S2-SM-05 [update if merged]
+- Scrum Master: S2-SM-04 and S2-SM-05
 
 ## 2. Retrospective
 
@@ -33,20 +33,20 @@
 - DB Admin finished all 6 Sprint 2 tasks and started Sprint 3 early.
 - Scrum Master tasks were completed on schedule, and the Sprint 1 retro actions were followed up.
 - Every merged PR kept to the workflow: branch, PR template, and a teammate's approval.
-- [add team input]
+
 
 **What didn't go well**
 - Developer merged 1 of 8 tasks, so the Customer and Product screens are mostly unbuilt.
 - The Tester has no merged PRs in two sprints (12 tasks not started).
 - UI/UX has not started Sprint 2 work, and the Developer needs the wireframes.
 - Only part of the Sprint 2 issues existed when the sprint started.
-- [add team input]
+
 
 **What to change next sprint**
 - Create the board issue and assign an owner for every task before the sprint starts.
 - Hold a short check-in in Messenger mid-week for every role.
 - Tester and UI/UX submit their first PRs in the first week of Sprint 3.
-- [add team input]
+
 
 ## 3. Action Items
 
@@ -56,6 +56,6 @@
 | 2 | Submit the first Tester PR | Michael Sibulo | Sprint 3, Week 5 | Open |
 | 3 | Submit the first UI/UX PR for Sprint 2 wireframes | Mark Despi | Sprint 3, Week 5 | Open |
 | 4 | Create issues for all Sprint 3 tasks before the sprint starts | Scrum Master | Sprint 3, Week 5 | Open |
-| 5 | [action] | [owner] | [date] | Open |
+
 
 Action items are tracked at the start of Sprint 3.
