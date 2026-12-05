@@ -189,6 +189,7 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S3-DBA-02](#addendum-s3-dba-02-job-history-validation-no-duplicate-effective-dates) | S3-DBA-02 | `20261109000200_job_history_unique_effdate.sql` | `jobhistory_empno_effdate_uq` |
 | [S3-DBA-03](#addendum-s3-dba-03-link-app_userempno-to-employee) | S3-DBA-03 | `20261109000300_link_app_user_to_employee.sql` | `app_user.empno`, `app_user_empno_uq`, `app_user_active` |
 | [S3-DBA-04](#addendum-s3-dba-04-child-record-delete-checks-for-employee-department-and-job) | S3-DBA-04 | `20261110000100_employee_department_job_delete_checks.sql` | `trg_check_children()`, HR delete-check indexes |
+| [S3-DBA-05](#addendum-s3-dba-05-hr-demo-data) | S3-DBA-05 | `20261110000200_hr_demo_data.sql` | Demo departments, jobs, employees and job history |
 
 ---
 
@@ -2422,3 +2423,86 @@ If line 5a says `DELETED (wrong)`, the migration is not applied yet.
 - The app must show the reason. A silent failure on the Delete button looks like a bug.
 
 ## END OF ADDENDUM S3-DBA-04
+
+
+---
+
+## ADDENDUM S3-DBA-05: HR demo data
+
+**Task:** HR demo data.
+**For:** the DB Admin (apply and check). Testers use `SPRINT3_TEST_DATA_ASSUMPTIONS.md`.
+
+### Before you start
+
+- S3-DBA-02 and S3-DBA-04 are applied.
+- `python db/migrate.py status` shows `20261110000200_hr_demo_data.sql` as `applied`.
+
+### What it adds
+
+The sample data stays as the base. This file adds only the cases the sample data cannot show:
+
+| Case | Added |
+|---|---|
+| Deleted department, job and employee (Restore, Inactive tab) | `DP2`, `DJ03`, `E0003` |
+| Departments and jobs that can be deleted | `DP3`, `DJ04` |
+| An employee who left but is still an active record | `E0002` |
+| An employee who left and is also deleted (like the guide's E-004) | `E0003` |
+| An employee with no job yet (a dash) | `E0004` |
+| A future-dated job change | `E0001` (Department Head from 2027-02-01) |
+| A job history row entered by mistake and deleted | `E0008` (2026-10-01) |
+| Salary boundaries | `E0006` (0.00), `E0007` (99,999,999.99) |
+| Distinctive salaries to spot a leak | `E0001`, `E0005`, `E0007`, `E0008` |
+| `'`, `-`, `_` and `%` in names (search escaping) | `E0004`, `E0005`, `E0006` |
+| Longest allowed values | `DP3`, `DJ04`, `E0007` |
+
+Codes start with `E`, `DP` and `DJ` so they are easy to tell apart from the sample data. All names are fictional. No sales and no accounts are added.
+
+### Check it worked (right after applying)
+
+```sql
+select 'employees' as what, count(*) filter (where not is_deleted) as active,
+       count(*) filter (where is_deleted) as inactive, count(*) as total from employee
+union all
+select 'departments', count(*) filter (where not is_deleted), count(*) filter (where is_deleted), count(*) from department
+union all
+select 'jobs', count(*) filter (where not is_deleted), count(*) filter (where is_deleted), count(*) from job
+union all
+select 'job history rows', count(*) filter (where not is_deleted), count(*) filter (where is_deleted), count(*) from jobhistory;
+```
+
+Expected: employees **39 / 1 / 40**, departments **10 / 1 / 11**, jobs **18 / 1 / 19**, job history rows **63 / 2 / 65**. These numbers only hold until someone changes the data.
+
+```sql
+select empno, lastname, jobcode, deptcode, job_since
+from employee_current_job where empno in ('E0001', 'E0004', 'E0008') order by empno;
+-- E0001  DJ02 DP1  2026-07-01     (Team Lead until 2027-02-01)
+-- E0004  empty job columns        (a new hire with no job yet)
+-- E0008  DJ02 DP1  2026-05-01     (the deleted 2026-10-01 row is ignored)
+
+select * from employee_job_as_of('E0001', '2027-02-01');
+-- DJ05 Department Head, DP1, since 2027-02-01
+```
+
+### Good to know
+
+- **Rows cannot be hard-deleted**, so these rows stay. Keep the demo set small, and add more only through a new migration.
+- **The future job change goes stale.** After 2027-02-01, `E0001`'s current job becomes Department Head, and the Testers' expected values change.
+- **The job history dates obey the one-job-per-date rule** (S3-DBA-02). The first row of each employee starts on the hire date, no row is dated before the hire date or after the separation date, and the deleted employee has no active children.
+- **The stamp reads `system`** (like the sample data), because the file sets the audit name for its own transaction.
+- **The account link has no screen in Sprint 3.** The database rule that protects a linked employee from deletion is tested here by the DB Admin (S3-DBA-04), not by the Testers.
+
+### Common errors (S3-DBA-05)
+
+| Error says | Cause |
+|---|---|
+| violates foreign key | A department or job code does not exist. The file inserts them first, so check the order if the file was edited. |
+| duplicate key ... `jobhistory_empno_effdate_uq` | A job history row shares a date with another row of the same employee. S3-DBA-02 must be applied. |
+| `Cannot delete ... row` | A row is deleted before everything that points to it. Delete the job history rows first. |
+| The counts differ from the table above | Someone changed the data after the file was applied |
+
+### Rules (S3-DBA-05)
+
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+- Never put real people, real salaries or real company data in demo data.
+
+## END OF ADDENDUM S3-DBA-05
