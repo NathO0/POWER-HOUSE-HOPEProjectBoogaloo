@@ -1478,8 +1478,8 @@ What it does:
 test                                              indexes   no index   faster   index used?
 customer search, rare text '...'                    0.8ms     40.0ms      50x   yes
 ...
-PASS  A rare customer search uses an index
-PASS  The price lookup for a product list uses the price index
+PASS  A rare customer search can use an index
+PASS  The price lookup for a product list can use the price index
 INFO  A 1-character search did NOT use an index (trigram indexes need at least 3 characters).
 ```
 
@@ -1487,20 +1487,22 @@ The numbers above are only an example of the layout. Timings depend on your Supa
 
 | Row | Healthy result |
 |---|---|
-| Customer or product search, rare text | Index used, much faster than "no index" |
-| Search with no match (`zzz`) | Index used. It is the biggest win: PostgreSQL rules out every row without reading them. |
-| Search with 3 characters | Index used |
-| Search with 1 character | **Index not used, and that is expected.** A trigram index needs at least 3 characters. |
-| Product list: price for 50 products | Index used (`pricehist_prodcode_effdate_ix`) |
+| Customer or product search, rare text | `yes`, much faster than "no index" (or `if forced`, see below) |
+| Search with no match (`zzz`) | `yes`. It is the biggest win: PostgreSQL rules out every row without reading them. |
+| Search with 3 characters | `yes` |
+| Search with 1 character | **`no`, and that is expected.** A trigram index needs at least 3 characters. |
+| Product list: price for 50 products | `yes` (`pricehist_prodcode_effdate_ix`) |
 
 The script exits with code 0 when all the PASS checks pass (two for customers and products, and since S3-DBA-06 two more for employees), and 1 when one fails.
+
+**A check passes when an index can serve the query.** In the last column, `yes` means PostgreSQL chose the index on its own. `if forced` means it chose a plain scan on its own, which is normal when a table is small enough that reading it all is cheap, but it did use the index when plain scans were switched off. So the index works. `no` means no index could serve the query, and that is a real problem.
 
 ### What to do with the result
 
 | You see | It means | Do this |
 |---|---|---|
-| FAIL: rare search does not use an index | An index is missing, or the query searches a column that has none | Run check 1 of the S2-DBA-01 addendum. Ask the Developers for the exact search SQL and compare its columns with the indexed ones. |
-| FAIL: price lookup does not use the index | `pricehist_prodcode_effdate_ix` is missing, or the query changed shape | Confirm the index exists, and make sure the Developers call `price_as_of()` |
+| FAIL: no index can serve the rare search | An index is missing, or the query searches a column that has none | Run check 1 of the S2-DBA-01 addendum. Ask the Developers for the exact search SQL and compare its columns with the indexed ones. |
+| FAIL: no index can serve the price lookup | `pricehist_prodcode_effdate_ix` is missing, or the query changed shape | Confirm the index exists, and make sure the Developers call `price_as_of()` |
 | 1-character search is slow | Expected | Ask the Developers to require **at least 3 characters** before searching |
 | Everything is fast even with "no index" | The generated data is too small for your server | Run with a larger `--rows` |
 
@@ -2557,17 +2559,17 @@ It now also builds temporary copies of `employee` and `jobhistory` (25000 employ
 
 | New row | Healthy result |
 |---|---|
-| Employee search, rare text | Index used, much faster than "no index" |
-| Employee search, no match | Index used |
-| Employee search, 1 character | Index not used (expected: trigram indexes need 3 characters) |
-| Employee list: current job for 50 employees | Index used |
+| Employee search, rare text | `yes`, or `if forced` (see below). Much faster than "no index" either way. |
+| Employee search, no match | `yes` or `if forced` |
+| Employee search, 1 character | `no` (expected: trigram indexes need 3 characters) |
+| Employee list: current job for 50 employees | `yes` or `if forced` |
 
-The script now ends with **four PASS lines** and exits with code 0. It also prints the indexes it copied from the real tables, and under every FAIL it says why (for example a missing migration) and what the planner chose. A FAIL means:
+The script now ends with **four PASS lines** and exits with code 0. A check passes when an index **can** serve the query. `if forced` in the last column means PostgreSQL preferred a plain scan on its own, which is normal at modest table sizes, but used the index when plain scans were switched off, so the index works and the line still PASSes. Only `no` is a real problem. It also prints the indexes it copied from the real tables, and under every FAIL it says why (for example a missing migration) and what the planner chose. A FAIL means:
 
 | FAIL | Do this |
 |---|---|
-| A rare employee search does not use an index | Read the line under FAIL. If it says the real employee table has fewer than 3 search indexes, apply `20261111000100_employee_search_indexes.sql` and run the check again. If the indexes exist, ask the Developer for the exact search SQL and compare its columns. |
-| The current-job lookup does not use an index | The line under FAIL shows what the planner chose. If it is a plain scan, the S3-DBA-02 index is not serving the lookup. Add a new migration with `create index jobhistory_empno_effdate_desc_ix on jobhistory (empno, effdate desc) where not is_deleted;` and run the check again. |
+| A rare employee search cannot use an index | Read the line under FAIL. If it says the real employee table has fewer than 3 search indexes, apply `20261111000100_employee_search_indexes.sql` and run the check again. If the indexes exist, ask the Developer for the exact search SQL and compare its columns. |
+| The current-job lookup cannot use an index | The lines under FAIL show what the planner chose, normally and with plain scans switched off. If both are plain scans, the S3-DBA-02 index is not serving the lookup. Add a new migration with `create index jobhistory_empno_effdate_desc_ix on jobhistory (empno, effdate desc) where not is_deleted;` and run the check again. |
 
 Read the table the same way as in the S2-DBA-06 addendum: compare the "indexes" and "no index" columns with each other. I have not run it on the real database, so put the result table in your PR.
 

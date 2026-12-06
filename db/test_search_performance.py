@@ -34,6 +34,10 @@ def parse_plan(lines):
     return scans, ms
 
 
+def quote_ident(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
 def uses_index(scans):
     return any("Index Scan" in s or "Index Only Scan" in s for s in scans)
 
@@ -55,16 +59,40 @@ def main():
     n_cust, n_prod = args.rows, max(args.rows // 2, 500)
     n_emp = max(args.rows // 2, 500)
 
-    def run(sql, params=None, plain=False):
-        """EXPLAIN ANALYZE a query; plain=True forbids index scans so we see the no-index cost."""
-        flag = "off" if plain else "on"
+    def run(sql, params=None, mode="normal"):
+        """EXPLAIN ANALYZE a query.
+        normal = planned as PostgreSQL chooses; plain = index scans forbidden (the no-index cost);
+        forced = plain table scans forbidden (shows whether an index CAN serve the query)."""
+        index_ok = "off" if mode == "plain" else "on"
         for setting in ("enable_bitmapscan", "enable_indexscan", "enable_indexonlyscan"):
-            cur.execute(f"set local {setting} = {flag}")
+            cur.execute(f"set local {setting} = {index_ok}")
+        cur.execute(f"set local enable_seqscan = {'off' if mode == 'forced' else 'on'}")
         cur.execute("explain (analyze, costs off) " + sql, params)
         return parse_plan([row[0] for row in cur.fetchall()])
 
-    results = []   # (label, ms_with_indexes, ms_plain, scans_with_indexes, used_index)
+    def try_sql(statement):
+        """Run a statement that may not be allowed, without breaking the surrounding transaction."""
+        cur.execute("savepoint try_step")
+        try:
+            cur.execute(statement)
+        except psycopg2.Error:
+            cur.execute("rollback to savepoint try_step")
+            return False
+        cur.execute("release savepoint try_step")
+        return True
+
+    results = []   # (label, ms_normal, ms_plain, scans_normal, used_normally, scans_forced, usable)
     idx = {}       # temporary table -> index definitions copied from the real table
+
+    def measure(label, sql, params=None):
+        scans, ms = run(sql, params)
+        _, ms_plain = run(sql, params, mode="plain")
+        used = uses_index(scans)
+        forced_scans, usable = [], used
+        if not used:                                   # the planner preferred a plain scan: can an index serve it at all?
+            forced_scans, _ = run(sql, params, mode="forced")
+            usable = uses_index(forced_scans)
+        results.append((label, ms, ms_plain, scans, used, forced_scans, usable))
 
     try:
         print(f"Building temporary copies with {n_cust} customers, {n_prod} products, {n_prod * 3} price rows, "
@@ -95,6 +123,11 @@ def main():
             select e.empno, d.jobcode, d.effdate, 30000, 'D01' from perf_employee e
               cross join (values ('J001', date '2020-01-01'), ('J002', date '2022-06-01'),
                                  ('J003', date '2024-09-01')) as d(jobcode, effdate)""")
+        # Freshly loaded trigram indexes hold a buffer of unmerged entries, which makes PostgreSQL think they are slow.
+        # Merge it, as a vacuum would, so the plans match what a settled table would get.
+        cur.execute("select schemaname, indexname from pg_indexes where tablename like 'perf\\_%' and indexdef like '%USING gin%'")
+        for sch, name in cur.fetchall():
+            try_sql(f"select gin_clean_pending_list('{quote_ident(sch)}.{quote_ident(name)}'::regclass)")
         for t in ("customer", "product", "pricehist", "employee", "jobhistory"):
             cur.execute(f"analyze perf_{t}")
 
@@ -129,16 +162,9 @@ def main():
             ("employee search, 1 character 'a'", emp_sql, 3, "%a%"),
         ]
         for label, sql, n_params, pattern in cases:
-            params = (pattern,) * n_params
-            scans, ms = run(sql, params)
-            _, ms_plain = run(sql, params, plain=True)
-            results.append((label, ms, ms_plain, scans, uses_index(scans)))
-        scans, ms = run(price_page_sql)
-        _, ms_plain = run(price_page_sql, plain=True)
-        results.append(("product list: price for 50 products", ms, ms_plain, scans, uses_index(scans)))
-        scans, ms = run(job_page_sql)
-        _, ms_plain = run(job_page_sql, plain=True)
-        results.append(("employee list: current job for 50 employees", ms, ms_plain, scans, uses_index(scans)))
+            measure(label, sql, (pattern,) * n_params)
+        measure("product list: price for 50 products", price_page_sql)
+        measure("employee list: current job for 50 employees", job_page_sql)
     finally:
         conn.rollback()
         conn.close()
@@ -151,9 +177,9 @@ def main():
 
     print(f"\n{'test':46} {'indexes':>10} {'no index':>10} {'faster':>8}   index used?")
     print("-" * 92)
-    for label, ms, ms_plain, scans, used in results:
+    for label, ms, ms_plain, scans, used, forced_scans, usable in results:
         faster = f"{ms_plain / ms:.0f}x" if ms and ms > 0 else "-"
-        print(f"{label:46} {ms:>8.1f}ms {ms_plain:>8.1f}ms {faster:>8}   {'yes' if used else 'no'}")
+        print(f"{label:46} {ms:>8.1f}ms {ms_plain:>8.1f}ms {faster:>8}   {'yes' if used else ('if forced' if usable else 'no')}")
 
     by_label = {r[0]: r for r in results}
     rare = next(r for r in results if r[0].startswith("customer search, rare"))
@@ -173,24 +199,28 @@ def main():
             return "The real employee table has only %d of 3 search indexes. Apply 20261111000100_employee_search_indexes.sql." % trgm("perf_employee")
         if name.startswith("product list") and "perf_pricehist" in idx and not any("(prodcode, effdate" in d for d in idx["perf_pricehist"]):
             return "The real pricehist table has no (prodcode, effdate) index. Apply 20261104000100_customer_product_indexes.sql."
-        return "The planner did not choose an index here. Copy this output to the DB Admin (see the S3-DBA-06 addendum)."
+        return "No index could serve this query, even with plain scans switched off. Copy this output to the DB Admin (see the S3-DBA-06 addendum)."
 
     checks = [
-        ("A rare customer search uses an index", rare[4], rare),
-        ("The price lookup for a product list uses the price index", price[4], price),
-        ("A rare employee search uses an index", rare_e[4], rare_e),
-        ("The current-job lookup for an employee list uses an index", job[4], job),
+        ("A rare customer search can use an index", rare),
+        ("The price lookup for a product list can use the price index", price),
+        ("A rare employee search can use an index", rare_e),
+        ("The current-job lookup for an employee list can use an index", job),
     ]
     print()
-    for text, ok, result in checks:
+    for text, result in checks:
+        ok = result[6]
         print(("PASS  " if ok else "FAIL  ") + text)
+        if ok and not result[4]:
+            print("      PostgreSQL prefers a plain scan at this table size, but the index works: it was used when plain scans were switched off.")
         if not ok:
             print("      " + hint(result))
-            print("      The planner chose: " + (" | ".join(result[3]) if result[3] else "(nothing recorded)"))
+            print("      Normally the planner chose: " + (" | ".join(result[3]) if result[3] else "(nothing recorded)"))
+            print("      With plain scans switched off it chose: " + (" | ".join(result[5]) if result[5] else "(nothing recorded)"))
     print(f"INFO  A 1-character search {'did NOT use' if not short[4] else 'used'} an index "
           "(trigram indexes need at least 3 characters).")
     print("\nNothing was saved: the temporary tables were rolled back.")
-    sys.exit(0 if all(ok for _, ok, _ in checks) else 1)
+    sys.exit(0 if all(r[6] for _, r in checks) else 1)
 
 
 if __name__ == "__main__":
