@@ -190,6 +190,7 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S3-DBA-03](#addendum-s3-dba-03-link-app_userempno-to-employee) | S3-DBA-03 | `20261109000300_link_app_user_to_employee.sql` | `app_user.empno`, `app_user_empno_uq`, `app_user_active` |
 | [S3-DBA-04](#addendum-s3-dba-04-child-record-delete-checks-for-employee-department-and-job) | S3-DBA-04 | `20261110000100_employee_department_job_delete_checks.sql` | `trg_check_children()`, HR delete-check indexes |
 | [S3-DBA-05](#addendum-s3-dba-05-hr-demo-data) | S3-DBA-05 | `20261110000200_hr_demo_data.sql` | Demo departments, jobs, employees and job history |
+| [S3-DBA-06](#addendum-s3-dba-06-indexes-and-backuprestore-script) | S3-DBA-06 | `20261111000100_employee_search_indexes.sql`, `db/test_search_performance.py`, `db/backup_restore.py` | Employee search indexes, extended performance check, backup and restore |
 
 ---
 
@@ -1466,7 +1467,7 @@ python db/test_search_performance.py
 Use `--rows 20000` if your connection times out (the default is 50000 customers, 25000 products and 75000 prices).
 
 What it does:
-1. Makes **temporary copies** of `customer`, `product` and `pricehist`, with the same columns and the **same indexes copied from the real tables**.
+1. Makes **temporary copies** of `customer`, `product`, `pricehist` (and, since S3-DBA-06, `employee` and `jobhistory`), with the same columns and the **same indexes copied from the real tables**.
 2. Fills them with generated rows and analyzes them.
 3. Times the search queries twice: once as PostgreSQL normally plans them, and once with index scans forbidden.
 4. **Rolls everything back.** Nothing is saved, and the real tables are never touched.
@@ -1492,7 +1493,7 @@ The numbers above are only an example of the layout. Timings depend on your Supa
 | Search with 1 character | **Index not used, and that is expected.** A trigram index needs at least 3 characters. |
 | Product list: price for 50 products | Index used (`pricehist_prodcode_effdate_ix`) |
 
-The script exits with code 0 when the two PASS checks pass, and 1 when one fails.
+The script exits with code 0 when all the PASS checks pass (two for customers and products, and since S3-DBA-06 two more for employees), and 1 when one fails.
 
 ### What to do with the result
 
@@ -2506,3 +2507,191 @@ select * from employee_job_as_of('E0001', '2027-02-01');
 - Never put real people, real salaries or real company data in demo data.
 
 ## END OF ADDENDUM S3-DBA-05
+
+
+---
+
+## ADDENDUM S3-DBA-06: Indexes and backup/restore script
+
+**Task:** Indexes and backup/restore script.
+**For:** the DB Admin. Developers only need the search advice at the end.
+
+This task has three parts:
+
+| Part | What it is |
+|---|---|
+| A. Employee search indexes | `20261111000100_employee_search_indexes.sql` |
+| B. Performance check, extended | `db/test_search_performance.py` now also covers the employee search and the current-job lookup |
+| C. Backup and restore | `db/backup_restore.py` |
+
+---
+
+### A. Employee search indexes
+
+The employee list (S3-DEV-03) searches employee number, last name and first name with `ilike '%text%'`. Same as the customer and product search (S2-DBA-01), every searched column gets a trigram index, because PostgreSQL can only use the indexes for an `OR` if **every** column in it has one.
+
+| Index | Column |
+|---|---|
+| `employee_empno_trgm_ix` | `employee.empno` |
+| `employee_lastname_trgm_ix` | `employee.lastname` |
+| `employee_firstname_trgm_ix` | `employee.firstname` |
+
+Not added on purpose: the department and job lists (tiny, no search), job history lookups (already covered by the primary key and the S3-DBA-02 index), the delete-check lookups (S3-DBA-04 added those), and sorting by name (the table is small).
+
+If a Developer adds another column to the employee search, tell the DB Admin so it gets an index too.
+
+**Check it** (expected: 3 rows):
+
+```sql
+select tablename, indexname from pg_indexes
+where schemaname = 'public' and indexname like 'employee\_%\_trgm\_ix' order by indexname;
+```
+
+### B. The performance check, extended
+
+```bash
+python db/test_search_performance.py
+```
+
+It now also builds temporary copies of `employee` and `jobhistory` (25000 employees and 75000 job history rows by default), and adds three employee search rows and one lookup row. All of it is rolled back, like before.
+
+| New row | Healthy result |
+|---|---|
+| Employee search, rare text | Index used, much faster than "no index" |
+| Employee search, no match | Index used |
+| Employee search, 1 character | Index not used (expected: trigram indexes need 3 characters) |
+| Employee list: current job for 50 employees | Index used |
+
+The script now ends with **four PASS lines** and exits with code 0. It also prints the indexes it copied from the real tables, and under every FAIL it says why (for example a missing migration) and what the planner chose. A FAIL means:
+
+| FAIL | Do this |
+|---|---|
+| A rare employee search does not use an index | Read the line under FAIL. If it says the real employee table has fewer than 3 search indexes, apply `20261111000100_employee_search_indexes.sql` and run the check again. If the indexes exist, ask the Developer for the exact search SQL and compare its columns. |
+| The current-job lookup does not use an index | The line under FAIL shows what the planner chose. If it is a plain scan, the S3-DBA-02 index is not serving the lookup. Add a new migration with `create index jobhistory_empno_effdate_desc_ix on jobhistory (empno, effdate desc) where not is_deleted;` and run the check again. |
+
+Read the table the same way as in the S2-DBA-06 addendum: compare the "indexes" and "no index" columns with each other. I have not run it on the real database, so put the result table in your PR.
+
+---
+
+### C. Backup and restore
+
+#### Why
+
+Rows can never be hard-deleted here, and a bad migration or a wrong bulk update cannot simply be undone. A backup is your own copy of the whole database. Check what automatic backups your Supabase plan includes. This script gives you a copy of your own either way.
+
+#### One-time setup
+
+1. **Install the PostgreSQL client tools.** You need `pg_dump` and `pg_restore` (no Docker, and no database server). Check:
+   ```bash
+   pg_dump --version
+   pg_restore --version
+   ```
+   If they are not found:
+   - Windows: install PostgreSQL from postgresql.org (only the "Command Line Tools" are needed), then add its `bin` folder (for example `C:\Program Files\PostgreSQL\16\bin`) to PATH and open a **new** terminal.
+   - Mac: `brew install libpq`, then `brew link --force libpq`.
+   - Linux: `sudo apt install postgresql-client`.
+
+   `pg_dump` must be the **same version as the database or newer**. The script checks this and says so.
+2. **Keep backups out of Git.** Add this line to `.gitignore`. The script refuses to make a backup until it is there:
+   ```
+   backups/
+   ```
+3. **Create a second database to practise on.** A second free Supabase project is enough. Never use the team's database for this.
+4. **Tell the script about it.** Add this line to your `.env` (the Session pooler string of the **second** project) and to `.env.example` with a placeholder:
+   ```
+   RESTORE_DATABASE_URL=postgresql://postgres.SECOND_PROJECT_REF:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
+   ```
+
+#### Commands
+
+```bash
+python db/backup_restore.py backup --dry-run                     # show the command, run nothing
+python db/backup_restore.py backup                               # backups/hope_YYYYMMDD_HHMMSS.dump + .counts.json
+python db/backup_restore.py restore backups/FILE.dump --dry-run  # show the command, run nothing
+python db/backup_restore.py restore backups/FILE.dump --yes      # restore into the SECOND database
+python db/backup_restore.py restore backups/FILE.dump --yes --clean   # replace what is already in the second database
+python db/backup_restore.py verify backups/FILE.dump             # compare row counts again, any time
+```
+
+#### Safety rules built into the script
+
+| Rule | How |
+|---|---|
+| A restore never goes into the team database | It needs its own `RESTORE_DATABASE_URL`, and refuses if that points to the same Supabase project as `DATABASE_URL`, even through a different host |
+| A restore must be confirmed | It does nothing without `--yes` |
+| It will not overwrite by accident | It refuses a target that already has tables unless you add `--clean` |
+| Passwords stay off the command line | They are passed through environment settings, never in the command or on screen |
+| Backups stay out of Git | It refuses to run if `backups/` is not ignored |
+| Old tools are caught | It refuses if `pg_dump` is older than the database |
+
+#### What a backup holds
+
+The `public` schema (tables, data, views, functions, triggers, indexes, row-level security and access rights) and the `supabase_migrations` history, so `python db/migrate.py status` still shows everything as applied after a restore. Next to the dump, a `.counts.json` file records how many rows each table had. `verify` compares the restored database with it.
+
+**Not in a backup, so do these again after restoring into a new project:**
+
+| Not included | What to do |
+|---|---|
+| The database webhook on `app_user` (it is a trigger that calls a Supabase function) | Create it again (Integrations, Database Webhooks). `pg_restore` will report one error for it. That is expected. |
+| Edge Functions and their secrets | Deploy and set them again |
+| `.env` files and GitHub secrets | Update `DATABASE_URL` everywhere (each person's `.env`, and the GitHub secret if used) |
+| Supabase dashboard settings and any Supabase Auth users | Not used by this app. Set the dashboard settings again by hand. |
+
+#### The restore drill (do this once, and put the output in your PR)
+
+1. `python db/backup_restore.py backup`
+2. `python db/backup_restore.py restore backups/FILE.dump --yes`
+3. Check the last lines say **`PASS  Every table has the same number of rows as the backup.`**
+4. Point a copy of `.env` at the second database and run `python db/migrate.py status`. Everything should show as `applied`.
+5. In the second database's SQL Editor, check the protections came back (expected: the first returns 0 rows, the other two return the numbers shown):
+   ```sql
+   select grantee, table_name from information_schema.role_table_grants
+   where table_schema = 'public' and table_name like '%\_active' and grantee in ('anon', 'authenticated');   -- 0 rows
+   select count(*) from pg_tables where schemaname = 'public' and rowsecurity;                              -- every table
+   select count(*) from audit_log;                                                                          -- same as the team database
+   ```
+
+#### If the team database is ever lost
+
+1. Create a **new** Supabase project.
+2. Put its connection string in `RESTORE_DATABASE_URL`.
+3. `python db/backup_restore.py restore backups/LATEST.dump --yes`, then check for `PASS`.
+4. Switch everyone's `DATABASE_URL` to the new project, and update the GitHub secret if one is used.
+5. Do the "not included" list above, and run the lock-down checks from step 5.
+
+The script cannot restore into the team database, on purpose. Replacing it with a new project is the safe way.
+
+#### How often
+
+Before each sprint review and before any risky migration or bulk change. Keep the last three or so, and delete older ones.
+
+#### Keep backups private
+
+A backup holds **password hashes, personal data and salaries**. Do not commit it, email it, or put it in the group chat. Keep it on your own computer or in a private place the team trusts, and delete copies you no longer need.
+
+### Common errors (S3-DBA-06)
+
+| Error says | Cause |
+|---|---|
+| `pg_dump was not found` | The PostgreSQL client tools are not installed, or not on PATH. Open a new terminal after adding them. |
+| `pg_dump is version N but the database is version M` | Install a newer client (same version as the database or newer) |
+| `The backups/ folder is not in .gitignore` | Add the line `backups/` to `.gitignore` |
+| `RESTORE_DATABASE_URL is missing` | Add it to `.env` (the second database) |
+| `REFUSED: RESTORE_DATABASE_URL points to the same database` | It names the team project. Use the second project's string. |
+| `already has N table(s) in 'public'` | The second database is not empty. Use `--clean`, or a fresh project. |
+| `password authentication failed` or a timeout | A wrong password, or you used the Direct connection instead of the Session pooler |
+| `Restore finished with errors` | Read the messages. A missing webhook function or role is expected. Anything else, check with `verify`. |
+| `FAIL ... table(s) differ` | A table has a different row count than the backup. If people edited the database while the backup ran, run it again at a quiet time. |
+
+### Advice for Developers (search)
+
+- Require at least 3 characters before searching the employee list, wait for a pause in typing, and page the results (see the S2-DBA-06 addendum).
+- Search only the indexed columns: employee number, last name, first name.
+
+### Rules (S3-DBA-06)
+
+- Never add or drop an index by hand in the dashboard. Use a migration.
+- Never restore into the team database, and never commit a backup.
+- Never edit a migration after it is merged. Fix a mistake with a new one.
+
+## END OF ADDENDUM S3-DBA-06
