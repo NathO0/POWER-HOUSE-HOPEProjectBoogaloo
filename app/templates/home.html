@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Home | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'home' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <h1>Welcome, {{ user.first_name }}.</h1>
+      <p class="lead">Signed in as {{ user.email }} ({{ role_name }}).</p>
+
+      {% if nav.modules or nav.can_manage_users %}
+      <div class="tile-grid">
+        {% for m in nav.modules %}
+        <a class="tile" data-module="{{ m.module_code }}" href="{{ module_url(m.module_code) }}">
+          <h2>{{ m.module_name }}</h2>
+          <p>{% if user.role_code == 'superadmin' %}All {{ m.total }} actions{% else %}{{ m.held }} of {{ m.total }} actions{% endif %}</p>
+        </a>
+        {% endfor %}
+        {% if nav.can_manage_users %}
+        <a class="tile" data-nav="users" href="{{ url_for('users.users_page') }}">
+          <h2>User Management</h2>
+          <p>{% if user.role_code == 'superadmin' %}Add, approve and block users, and set their rights.{% else %}Add and block users, and set their rights.{% endif %}</p>
+        </a>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="empty-state" data-empty="true">
+        <p>You do not have access to any modules yet. Ask an administrator to give you rights.</p>
+      </div>
+      {% endif %}
+    </main>
+  </div>
+</div>
+{% endblock %}

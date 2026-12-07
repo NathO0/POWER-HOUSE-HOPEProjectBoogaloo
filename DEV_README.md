@@ -15,21 +15,36 @@ Run everything from the project root.
 
    Your prompt should now start with `(.venv)`.
 
-2. Install the packages.
+2. Install the packages. Run this again after every `git pull` that changes `requirements.txt`.
 
    ```bash
    python -m pip install -r requirements.txt
    ```
 
-3. Create your `.env` file and set `DATABASE_URL` (see README.md for the database setup).
+3. Create your `.env` file from the example and set `DATABASE_URL` (see README.md for the database setup).
 
    ```bash
    cp .env.example .env
    ```
 
-   Never commit `.env`.
+4. Add a `SECRET_KEY` to `.env`. Flask uses it to sign the login cookie, and the app will not start without it. This adds a fresh one without printing it:
 
-4. Apply the database migrations.
+   ```bash
+   printf '\nSECRET_KEY=%s\n' "$(python -c "import secrets; print(secrets.token_hex(32))")" >> .env
+   ```
+
+   Each person uses their own key. Never commit `.env`.
+
+5. Check that `.env` also has these two lines (they come from `.env.example`). If your `.env` is older than the S1-DBA-05 changes, add them. Without `APP_BASE_URL`, links in emails and in the set-password script point to the wrong place.
+
+   ```
+   APP_BASE_URL=http://127.0.0.1:5000
+   SET_PASSWORD_PATH=/set-password
+   ```
+
+6. Email settings are optional while developing. Leave the `SMTP_*` lines empty and emails are printed in the Flask terminal instead of being sent. See the Email section below.
+
+7. Apply the database migrations.
 
    ```bash
    python db/migrate.py up
@@ -45,47 +60,300 @@ flask --app app run --debug
 
 Open http://127.0.0.1:5000. Stop the server with Ctrl+C. Debug mode reloads the app when you save a file.
 
-To check that the routes loaded:
+## How accounts work
+
+1. **Register.** Anyone can register on the landing page. New accounts get the role `user` and the status `pending`, and cannot sign in yet.
+2. **Approval.** A superadmin approves a pending account with the Approve button on `/users`. That activates it and emails the person a one-time set-password link (step 3). Accounts also have an `is_blocked` flag, and a blocked account cannot sign in.
+3. **First password.** New accounts have no password. They get a one-time set-password link by email: when a superadmin approves them, when an admin adds them, or from `db/issue_set_password_links.py`. The person opens the link and chooses a password. The link works once and expires after 7 days. The account cannot be used until the owner of that address opens the link, so registering with someone else's email gets a person nowhere. Passwords are stored only as bcrypt hashes.
+4. **Sign in.** Use the Sign in button on the landing page. After signing in you land on `/home`, the main page (see Main page and modules). The session lasts 8 hours or until you log out.
+5. **Forgot password.** The "Forgot your password?" link in the Sign in box opens `/forgot-password`. After the person enters their email, the app sends a one-time link to `/reset-password`. The link works once and expires after 30 minutes. Only accounts that are active, not blocked, and already have a password get a link, and each account gets at most one email per minute. The page gives the same answer whether or not the email has an account, so nobody can use it to find out who is registered. Accounts that have no password yet use the set-password link from step 3.
+6. **User Management.** Admins and superadmins manage accounts on `/users`. See the next sections.
+7. **Rights.** The Rights button on `/users` sets what a person may do, per action and grouped by module (Customer, Product, Human Resources, Sales, Reports). Every change is logged in `audit_log`.
+8. **Main page and modules.** `/home` shows a sidebar and a tile for each module the person may open. That follows their role and rights, as described in Main page and modules.
+
+A signed-in person who gets blocked is signed out on their next click.
+
+### Issuing a set-password link
 
 ```bash
-flask --app app routes
+python db/issue_set_password_links.py --email person@example.com
 ```
 
-## Register API
+- **Always pass `--email`.** Without it, the script reissues links for every matching account and cancels the links that were already sent.
+- It only works for accounts that are `active`, not blocked, and have no password yet. It looks at superadmins by default. Add `--role all` for admins and users.
+- The link is printed once and saved nowhere. Send it privately to its owner. Never paste it into the repo or a group chat.
 
-`POST /api/register` creates a new account. New users get the role `user` and the status `pending`. An admin has to approve them before they can sign in (S1-DEV-06). The request cannot set the role or status.
+## User Management
 
-Request body (JSON):
+The "User Management" link on `/home`, which opens `/users`, is for admins and superadmins. Any other role gets 403. The page is a list with a search box, Add User, Edit and Block or Unblock.
 
-```json
-{ "first_name": "Ana", "last_name": "Cruz", "email": "ana@company.com" }
-```
-
-| Status | Response | When |
+| | Admin | Superadmin |
 |---|---|---|
-| 201 | `{"ok": true}` | Account created as pending |
-| 400 | `{"ok": false, "error": "..."}` | Missing field, name over 50 characters, or invalid email |
-| 409 | `{"ok": false, "error": "..."}` | Email already registered (case is ignored) |
-| 500 | `{"ok": false, "error": "..."}` | Database or server error (details are in the Flask log) |
+| Sees in the list | accounts with the role `user` | all accounts |
+| Can add | users | users |
+| Can edit the name of | users | everyone |
+| Can block and unblock | users | everyone except themselves |
+| Can approve pending accounts | no | yes |
+| Can make or remove admins | no | yes, but not for themselves |
+| Can set rights for | users | users and admins |
 
-Names are limited to 50 characters and the email to 100. The email is stored in lowercase.
+- **Hidden accounts.** Admin and Superadmin accounts are hidden from Admins. The limit is part of every database query, so an Admin cannot reach a Superadmin by guessing an id. They get "User not found."
+- **Add User** creates an active account with the role `user` and no password, and emails a one-time set-password link that works once and lasts 7 days. Without `SMTP_*` settings, the link is printed in the Flask terminal. Admins are chosen with Make admin (below).
+- **Edit User** changes the first and last name. The email is the sign-in name, so it cannot be changed here.
+- **Block** signs the person out on their next click and stops them signing in until someone unblocks them. Nobody can block their own account, so an active superadmin always remains.
+- **Approve** (superadmin only) activates a pending account. If the person has no password yet, it emails them a one-time set-password link. A pending account that is also blocked becomes active but stays blocked.
+- **Make admin** and **Remove admin** (superadmin only) change an active account between `user` and `admin`. You cannot change your own role, a pending account must be approved first, and superadmin accounts are never changed here. They come from the database seed.
+- **Last superadmin.** The system always keeps one active superadmin. Blocking the last one is refused, and its row carries a "Last superadmin" tag. The database step locks the active superadmins first, so two superadmins blocking each other at the same moment cannot leave none.
+- **Rights.** The Rights button opens a dialog with the five modules, a box for each action (36 in all, read from the database), a box per module that ticks or unticks all of its actions, and All and None buttons. Nothing changes until Save. Superadmin accounts have no Rights button because they hold every right, and nobody can change a superadmin's rights.
+- Unticking a right soft-deletes it and re-ticking restores it, as for every other table. Saving the same rights again changes nothing and writes nothing.
+- **Audit trail.** Every right that actually changes writes one `audit_log` entry (`ADD`, `DELETE` or `RESTORE`, with the old and new row) in the same transaction as the change, so both are saved or neither. The database is told who is acting through the `app.username` setting, which `audit_user()` reads, and that name goes into `audit_log.action_by` and the `stamp` column. The name is the person's email cut to 32 characters, so it also fits the 60-character `stamp` of the HOPE tables. The app writes these entries because `user_permission` has no audit trigger. Do not attach `trg_audit_log` to it, or every change would be logged twice.
+- Pending accounts are listed first. Deleted accounts never show. The list has no paging.
 
-Try it from the terminal:
+## Main page and modules
+
+`/home` is the main page: a sidebar, a welcome line, and a tile for every module the person may open (Customer Management, Product Management, Human Resources, Sales, Reports).
+
+- **Who sees which module.** A module appears when the person holds at least one right in it, so it follows the rights set in the Rights dialog. Each tile says how much they hold, for example "2 of 3 actions". Superadmins hold every right, so they see all five modules with every action.
+- **User Management** is in the sidebar and as a tile for admins and superadmins only. That depends on the role, not on rights.
+- **Module pages.** `/modules/product`, `/modules/hr`, `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer already has its real screen at `/customers`, and `/modules/customer` sends people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
+- **The server checks it.** Without a right in a module, `/modules/<module>` answers 403 even if the address is typed by hand, and an unknown module answers 404. A 403 on a page shows a friendly "no access" screen, and a 403 on an `/api/` address returns JSON.
+- **One rule, three places.** `app/navigation.py` decides which modules a person may open. The sidebar, the tiles and the server check all use it, so they cannot disagree. A change in rights shows on the next page load.
+- `GET /api/me/rights` lists what the signed-in person may do, for screens and tests that need it.
+
+## Customers
+
+`/customers` lists the active customers (deleted ones never show) with their number, name, address and pay terms. The Customer tile and sidebar entry lead there.
+
+- **Who can open it.** Anyone holding at least one Customer right (Add, Edit or Delete). The rights catalogue has no separate "view customer" right. Everyone else gets the "no access" screen, and superadmins always get in.
+- **Search.** The box matches the customer number, name or address anywhere in the text, ignoring upper and lower case. The characters `%`, `_` and `!` are searched as plain text, not as wildcards.
+- **Filter.** The pay-terms drop-down lists the terms that are in use (COD, 30D and 45D) and works together with the search. An unknown value in the address is ignored.
+- **Sort and paging.** Click the Number, Name or Pay terms header to sort, and click again to reverse it. Customers with the same value stay in number order. The list shows 25 customers per page, and the sort, search and filter are kept when you move between pages. A page number that does not exist is corrected to the nearest real page.
+- Empty names, addresses and pay terms show a dash.
+- Add, Edit, Delete and Restore for customers come with S2-DEV-02 and S2-DEV-03.
+
+## Email
+
+The app sends email for password resets, for new users added in User Management, and when a superadmin approves a pending account. The link in the approval email also proves the person owns the address. `app/mailer.py` does the sending, using the `SMTP_*` settings in `.env`.
+
+- **Development without a mail account:** leave `SMTP_HOST` empty. Nothing is sent. The email, including its link, is printed in the Flask terminal in a block that starts with "SMTP is not configured".
+- **Real email through Gmail:** turn on 2-Step Verification for the sending Gmail account and create an app password in its Google Account settings (search for "app passwords"). Then set these in `.env`:
+
+  ```
+  SMTP_HOST=smtp.gmail.com
+  SMTP_PORT=587
+  SMTP_USERNAME=the sending Gmail address
+  SMTP_PASSWORD=the 16-character app password, without spaces
+  MAIL_FROM=the same Gmail address
+  ```
+
+  Use a dedicated team account, not a personal one. The app password goes only in `.env`, never in the repo or a chat. Port 465 also works (an SSL connection from the start).
+- Links in emails always start with `APP_BASE_URL` from `.env`, never with the address the browser used.
+
+## Quick manual test
+
+**Sign in**
+
+1. Get a link for an active account (see above). To use a freshly registered account, approve it first with the helper below.
+2. Open the link and set a password. You should land on the landing page with the Sign in box open.
+3. Sign in with a wrong password. It should say "Invalid email or password."
+4. Sign in with the right one. You should reach `/home` with "Welcome" and your first name.
+5. Click Log out, then press the browser's Back button. `/home` must not appear.
+6. Open the same link again. It should say "This link has expired."
+7. Block the account with the helper below, then reload `/home` while signed in. You should be sent back to the landing page, and signing in should say the account is blocked. Unblock it afterwards.
+
+**Reset password**
+
+1. Click "Forgot your password?" in the Sign in box, enter the email of an active account that has a password, and send. The page should say "If that email has an account, a reset link is on its way."
+2. Find the link in the Flask terminal (or in the inbox if SMTP is set up) and open it.
+3. Choose a new password. The Sign in box should open.
+4. Sign in with the new password. The old password must be refused.
+5. Open the same link again. It should say "This link has expired."
+
+**User Management** (use `test_` emails and never block or edit your teammates' accounts)
+
+1. Sign in as a superadmin and click "User Management" on `/home`. The list shows every account, your own row says "(you)", and it has no Block button.
+2. Type part of a name in the search box. The list should narrow down.
+3. Click Add User and add `test_b@example.com`. A message says the link was emailed, or printed in the terminal. Open the link, set a password, and sign in as that user. The Welcome page has no User Management link, and opening `/users` gives 403.
+4. Back as the superadmin, click Edit on the test user and change the name. The list updates, and the email box is read-only.
+5. Click Block on the test user and confirm. Signing in as them now says the account is blocked. Click Unblock, and they can sign in again.
+6. Add the same email again. It should say "An account with this email already exists."
+7. Register a second test account, `test_c@example.com`, from the landing page. As the superadmin, find it in the list (pending accounts come first) and click Approve. A set-password link is emailed to the address, or printed in the terminal without SMTP. Open it, set a password, and sign in.
+8. Click Make admin on that account. Signing in as it shows the User Management link, and its list has only users, with no superadmins and no admins, and no Approve or Make admin buttons. Click Remove admin to put it back.
+9. Check that Make admin never appears on your own row, on pending accounts or on superadmins.
+10. Your own row has no Block button. If every other superadmin were blocked, it would carry a "Last superadmin" tag. Don't block your teammates to see this.
+11. Click Rights on a `test_` user. The dialog shows the five modules with nothing ticked. Tick one right and click Save. The page says "Rights saved (1 added)."
+12. Open Rights again. Your tick is still there. Click All and Save ("35 added"), then None and Save ("36 removed").
+13. In the dialog, tick a module box: all of its actions tick and its counter says, for example, "3 of 3". Untick one action: the module box shows a dash.
+14. Read the audit entries back with the helper below. There is one entry per change, and `action_by` is your email, not the database login.
+15. Sign in as an admin test account. It can open Rights for a `test_` user, and it never sees admins or superadmins to open theirs.
+
+**Main page and modules** (use a private window for the test user, so you stay signed in as the superadmin in the other one)
+
+1. Sign in as a superadmin. `/home` shows five module tiles ("All N actions") and a User Management tile, and the sidebar lists the same modules.
+2. Open Human Resources. The page lists 13 actions, all "Allowed".
+3. In the Rights dialog, give a `test_` user two rights: Add Customer and Add Sale. Sign in as that user. `/home` shows only Customer Management and Sales, each "1 of N actions", and the sidebar has no User Management.
+4. In the address bar, type `/modules/hr`. You get the "You do not have access to this page" screen.
+5. Open `/modules/sales`. Add Sale is "Allowed" and the other six actions are "Not allowed".
+6. As the superadmin, take Add Sale away. Reload the test user's `/home`: the Sales tile is gone, and `/modules/sales` gives the "no access" screen.
+7. As the test user, open `/users`. It gives the "no access" screen. Open `/api/me/rights`: it shows their rights as JSON.
+
+**Customers**
+
+1. Sign in as a superadmin and click Customer Management. You land on `/customers`. It shows "Showing 1–25 of 82 customers" and a Next link.
+2. Type part of a customer name in the search box and press Search. Only matching customers show, and the count changes. Click Clear.
+3. Search for `%`. It finds only customers that contain a percent sign (probably none, so you see "No customers match your search."), not everyone.
+4. Pick a pay term in the drop-down and search again. Only that pay term shows, and the drop-down keeps your choice.
+5. Click the Name header: the list sorts by name and the header shows an arrow. Click again to reverse it. Go to page 2: the sort and the search are kept.
+6. Put `?page=999` at the end of the address. The last page shows, with no error.
+7. In a private window, sign in as a `test_` user with no Customer right and open `/customers`. You get the "no access" screen. Give that user Add Customer in the Rights dialog and reload. The list opens.
+
+### Test helpers (until the admin screens exist)
+
+Change the email and the value, then run. Use them on test accounts only, never on your teammates' accounts.
 
 ```bash
-curl -i -X POST http://127.0.0.1:5000/api/register \
-  -H "Content-Type: application/json" \
-  -d '{"first_name":"Test","last_name":"User","email":"test_user@example.com"}'
+# approve an account without email (the Approve button does this and sends the link; use 'pending' to put it back)
+python -c "from app.db import get_connection as g; c=g(); k=c.cursor(); k.execute('update app_user set account_status = %s where lower(email) = lower(%s)', ('active', 'test_a@example.com')); print(k.rowcount, 'row changed'); c.commit(); c.close()"
+
+# block (True) or unblock (False) an account
+python -c "from app.db import get_connection as g; c=g(); k=c.cursor(); k.execute('update app_user set is_blocked = %s where lower(email) = lower(%s)', (True, 'test_a@example.com')); print(k.rowcount, 'row changed'); c.commit(); c.close()"
+
+# set the role of an account: 'admin' or 'user' (the Make admin button does this)
+python -c "from app.db import get_connection as g; c=g(); k=c.cursor(); k.execute('update app_user set role_code = %s where lower(email) = lower(%s)', ('admin', 'test_b@example.com')); print(k.rowcount, 'row changed'); c.commit(); c.close()"
 ```
 
-Registration only works once the `user` role exists in the `role` table (seed data, S1-DBA-05). Database rows cannot be hard-deleted, so use obvious `test_` emails when testing.
+Rows cannot be hard-deleted and `audit_log` cannot be edited, so use obvious `test_` emails and keep test accounts to a minimum.
+
+Show the latest rights entries in `audit_log`:
+
+```bash
+python - <<'EOF'
+from app.db import get_connection
+conn = get_connection(); cur = conn.cursor()
+cur.execute("select audit_id, action, record_key, action_by, action_at from audit_log where table_name = 'user_permission' order by audit_id desc limit 10")
+for row in cur.fetchall(): print(row)
+conn.close()
+EOF
+```
+
+## API
+
+All endpoints take and return JSON. Every response has `"ok": true` or `"ok": false` with an `"error"` message.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `POST /api/register` | `first_name`, `last_name`, `email` | 201 | 400 invalid input, 409 email already registered |
+| `POST /api/login` | `email`, `password` | 200 with `redirect` | 400 missing fields, 401 wrong email or password, 403 blocked or not yet approved |
+| `POST /api/logout` | none | 200 | none |
+| `POST /api/set-password` | `token`, `password`, `confirm_password` | 200 with `redirect` | 400 bad password, passwords differ, or link invalid, used or expired |
+| `POST /api/forgot-password` | `email` | 200 with a `message`, the same whether or not the email has an account | 400 invalid email |
+| `POST /api/reset-password` | `token`, `password`, `confirm_password` | 200 with `redirect` | 400 bad password, passwords differ, or link invalid, used or expired |
+| `GET /api/me/rights` | none | 200 with `role_code`, `all_rights`, `rights` (the codes) and `modules` (held and total per module) | 401 when signed out |
+
+The user management and rights endpoints need an admin or superadmin session. They return 401 when signed out and 403 for any other role. Approve and role changes need a superadmin session, and admins get 403 there too.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/users` | none | 200 with `users`, each with an `is_self` flag | none |
+| `POST /api/users` | `first_name`, `last_name`, `email` | 201 with `user` and `email_configured` | 400 invalid input, 409 email already registered |
+| `PATCH /api/users/<id>` | `first_name`, `last_name` | 200 | 400 invalid input, 404 user not found or not yours to manage |
+| `POST /api/users/<id>/block` | none | 200 | 400 your own account or the last active superadmin, 404 user not found or not yours to manage |
+| `POST /api/users/<id>/unblock` | none | 200 | 404 user not found or not yours to manage |
+| `POST /api/users/<id>/approve` | none | 200 with `link_sent`, `email` and `email_configured` | 400 already approved, 404 user not found |
+| `GET /api/users/<id>/rights` | none | 200 with `user` and `modules`, each listing its rights with a `granted` flag | 404 user not found or not yours to manage |
+| `PUT /api/users/<id>/rights` | `rights`: the full list of right codes the person should hold afterwards | 200 with `granted` and `revoked` counts | 400 not a list of codes or an unknown code, 404 user not found or not yours to manage |
+| `POST /api/users/<id>/role` | `role_code`: `admin` or `user` | 200 | 400 invalid role, your own account, a superadmin account, or an account that is not active yet; 404 user not found |
+
+Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
+
+Wrong email, wrong password and an account with no password yet all give the same 401 message on purpose. A blocked or pending account is only named as such after the correct password is entered.
+
+Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores anything longer; accented letters and symbols can take more than one byte). Names are limited to 50 characters and the email to 100. The email is stored in lowercase.
+
+## For developers
+
+| File | What it does |
+|---|---|
+| `app/routes/auth.py` | register, login, logout and set-password routes, and their database queries |
+| `app/routes/password_reset.py` | forgot-password and reset-password routes, and their database queries |
+| `app/routes/users.py` | the User Management page and API (list, add, edit, block, approve, roles), and their database queries |
+| `app/routes/rights.py` | the Rights dialog's API |
+| `app/rights.py` | the rights queries, and the save that also writes the audit entries |
+| `app/audit.py` | the name sent to the database's audit trail |
+| `app/navigation.py` | which modules a person may open, with their rights in each. The sidebar, the tiles and the server check all use it |
+| `app/routes/modules.py` | the module placeholder pages and `GET /api/me/rights` |
+| `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
+| `app/customers.py` | the customer list query: search, filter, sort and paging |
+| `app/routes/customers.py`, `app/templates/customers.html` | the Customers screen |
+| `app/security.py` | bcrypt hashing, token hashing, the session, `current_user()` and `@login_required` |
+| `app/permissions.py` | `@roles_required(...)`, `@right_required(...)`, `@module_required(...)`, `has_right()`, `has_module_access()`, and which roles may manage which |
+| `app/mailer.py` | sends plain-text email through SMTP, or prints it when SMTP is not set up |
+| `app/templates/users.html`, `app/static/js/users.js` | the User Management page and its script |
+| `app/templates/set_password.html`, `forgot_password.html`, `reset_password.html` | the pages for the three link and form flows |
+| `app/templates/partials/_auth_page_style.html` | the centered layout those three pages share |
+| `app/templates/home.html`, `module.html`, `403.html` | the main page, the module placeholder page and the "no access" page |
+| `app/templates/partials/_sidebar.html`, `_app_shell_style.html` | the sidebar and the layout of the signed-in screens |
+
+To protect a page, add `@login_required` under the route. To limit it to some roles, use `@roles_required` instead, which also checks that the person is signed in. Signed-out visitors are sent to the landing page, other roles get 403, and `/api/` routes return 401 or 403 as JSON. The check runs on the server, so hiding a button is never the only protection.
+
+```python
+from app.permissions import roles_required
+from app.security import current_user, login_required
+
+@main_bp.route("/example")
+@login_required
+def example():
+    user = current_user()  # dict with user_id, email, first_name, last_name, role_code
+    ...
+
+@main_bp.route("/reports")
+@roles_required("admin", "superadmin")
+def reports():
+    ...
+```
+
+Role checks only decide who can open a page. To check an individual right, use `@right_required` for a route, or `has_right(...)` in code. Superadmins always pass, and the codes are the ones in the Rights dialog, such as `customers.add` or `reports.topSales`. Hide buttons the person cannot use, but the server check is the protection. To guard a whole module, use `@module_required("hr")`: one right in the module is enough. The module codes are `customer`, `product`, `hr`, `sales` and `reports`.
+
+```python
+from app.permissions import has_right, right_required
+
+@main_bp.route("/customers/new")
+@right_required("customers.add")
+def new_customer():
+    ...
+```
+
+**Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
+
+Not built yet: the other module screens (Product, Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), Add, Edit, Delete and Restore for customers (S2-DEV-02 and S2-DEV-03), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+
+Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 
 ## Troubleshooting
 
 | Problem | Likely cause and fix |
 |---|---|
-| `ModuleNotFoundError: No module named 'psycopg2'` (or `dotenv`) | The virtual environment is not active, or the packages are not installed. Activate `.venv`, then run `python -m pip install -r requirements.txt`. |
+| `ModuleNotFoundError: No module named 'psycopg2'` or `'bcrypt'` | The virtual environment is not active, or the packages are not installed. Activate `.venv`, then run `python -m pip install -r requirements.txt`. |
 | `DATABASE_URL is missing` | There is no `.env` file. Copy `.env.example` to `.env` and fill it in. |
-| `404 Not Found` on `/api/register` | The auth blueprint is not loaded. `flask --app app routes` should list `auth.register`. Check that `app/__init__.py` registers `auth_bp`. |
-| Register form shows "Could not reach the server" | The browser got no JSON reply. Open the page from the Flask address (http://127.0.0.1:5000) and check the Flask terminal for the request and any traceback. |
-| Register form shows "Server error" and the log says `Key (role_code)=(user) is not present in table "role"` | The roles have not been seeded yet. Pull the latest code and run `python db/migrate.py up`. |
+| `SECRET_KEY is missing` | Add `SECRET_KEY=...` to `.env` (setup step 4). |
+| `404 Not Found` on `/api/login` or `/api/register` | The auth blueprint is not loaded. `flask --app app routes` should list the `auth.*`, `reset.*` and `users.*` routes. |
+| A form shows "Could not reach the server" | The browser got no JSON reply. Open the page from the Flask address (http://127.0.0.1:5000) and check the Flask terminal for the request and any traceback. |
+| Register shows "Server error" and the log mentions `role_code` | The roles are not seeded. Pull the latest code and run `python db/migrate.py up`. |
+| The script says "No matching accounts without a password" | The account must be `active`, not blocked, have no password yet, and match the role filter. Use `--role all` for non-superadmins. |
+| The link starts with `http://localhost:3000` | `APP_BASE_URL` is missing from `.env` (setup step 5). |
+| "This link has expired" on `/set-password` or `/reset-password` | The link was already used, has expired, or was copied incompletely. Issue or request a new one. |
+| Sign in says "Invalid email or password" for a new account | The account has no password yet. Use the set-password link. |
+| Forgot password says a link is on its way, but none appears | Only active, unblocked accounts that already have a password get a link, and only one email per minute. With `SMTP_HOST` empty, look in the Flask terminal. |
+| No email arrives with SMTP set up | The Flask terminal shows "Could not send email" and the reason. With Gmail, use the app password (not the normal password), keep 2-Step Verification on, and check `SMTP_HOST` and `SMTP_PORT`. |
+| There is no User Management link on `/home`, or `/users` gives 403 | Only admins and superadmins can use it. Check the account's role. |
+| An Admin cannot see a person who exists | Admins only see accounts with the role `user`. Sign in as a superadmin to see everyone. |
+| Add User or Approve says the link was printed in the terminal | `SMTP_HOST` is empty, so no email was sent. Copy the link from the Flask terminal, or set up SMTP (see Email). |
+| There is no Approve or Make admin button | Only superadmins see them. Approve appears on pending accounts only. Make admin appears on active users, never on your own row, on pending accounts or on superadmins. |
+| Approve worked, but the person got no email | Check the spam folder, and the Flask terminal for "Could not send email". If the address was mistyped at registration, no email can arrive. |
+| There is no Rights button | Only admins and superadmins see it. It never shows on superadmin rows, and an Admin only sees users. |
+| Saving rights says "Server error" | Check the Flask terminal for the reason. Nothing is saved when the audit entry cannot be written. |
+| A module is missing from the main page, or its page says "You do not have access" | The person holds no right in that module. Set one in the Rights dialog. Superadmins always see every module. |
+| The main page says "You do not have access to any modules yet" | The person has no rights yet. An admin or superadmin sets them in the Rights dialog. |
+| Pages are slow | Each web request opens one database connection, and a distant database makes that slow. Check the region in `DATABASE_URL`: a project in Singapore (`ap-southeast-1`) is the nearest to the Philippines. |
+| The customer list is empty, but customers exist | Only active (not deleted) customers show. Check the search box and the pay-terms filter, and click Clear. |
+| Searching for `%` or `_` finds almost nothing | That is on purpose: those characters are searched as plain text, not as wildcards. |
