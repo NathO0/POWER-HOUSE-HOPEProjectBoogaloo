@@ -146,10 +146,53 @@ Golden rules
 | `.env` shows up in `git status` | `.gitignore` is missing the `.env` line. Add it, then run `git rm --cached .env`. |
 
 
-## 10. Project layout
+## 10. Project layout 
 
-
-TBA
+power-house-hopeproject/
+├── app/                                # Python web application (routes, auth, RBAC, templates, static)
+├── db/                                 # DB Admin CLI utilities and automated verification scripts
+│   ├── migrate.py                      # Sequential transactional migration runner (status / apply)
+│   ├── issue_set_password_links.py     # One-time SHA-256 token generator for initial superadmin passwords
+│   ├── test_audit_user.py              # Automated audit_user() & transaction-local session test
+│   ├── test_search_performance.py      # Synthetic 25k–75k row index benchmark (Customer, Product, HR)
+│   └── backup_restore.py               # Safe pg_dump / pg_restore wrapper with row-count verification
+├── DBAdminMarkDowns/                   # DB Admin & cross-role SQL reference manuals
+│   ├── DB_ADMIN_README.md              # Master setup guide + Addenda S1-DBA-03 through S4-DBA-06
+│   ├── SPRINT2_TEST_DATA_ASSUMPTIONS.md
+│   └── SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md
+├── docs/                               # Sprint planning and test documentation
+├── Tester/                             # QA test plans and execution checklists
+├── supabase/migrations/                # 27 sequential, immutable SQL migrations (Sprints 1–4)
+│   ├── 20261026000100_enable_extensions.sql                     # S1-DBA-01
+│   ├── 20261031000100_hope_base_tables.sql                      # S1-DBA-02
+│   ├── 20261031000200_hope_sample_data.sql                      # S1-DBA-02
+│   ├── 20261031000300_hope_audit_soft_delete.sql                # S1-DBA-02
+│   ├── 20261031000400_hope_lock_down_public_api.sql             # S1-DBA-02
+│   ├── 20261031120100_auth_rights_tables.sql                    # S1-DBA-03
+│   ├── 20261031120200_auth_rights_soft_delete_and_lock_down.sql # S1-DBA-03
+│   ├── 20261102000200_seed_roles_modules_rights.sql             # S1-DBA-04
+│   ├── 20261102000300_password_reset_token_table.sql            # S1-DBA-04
+│   ├── 20261102000400_seed_superadmin_accounts.sql              # S1-DBA-05
+│   ├── 20261103000100_audit_user_logged_in_name.sql             # S1-DBA-06
+│   ├── 20261104000100_customer_product_indexes.sql              # S2-DBA-01
+│   ├── 20261104000200_price_as_of.sql                           # S2-DBA-02
+│   ├── 20261105000100_require_payterm_and_unit.sql              # S2-DBA-03
+│   ├── 20261105000200_child_delete_check_errors.sql             # S2-DBA-04
+│   ├── 20261106000100_demo_data_customer_product_price.sql      # S2-DBA-05 
+│   ├── 20261109000100_employee_current_job.sql                  # S3-DBA-01
+│   ├── 20261109000200_job_history_unique_effdate.sql            # S3-DBA-02
+│   ├── 20261109000300_link_app_user_to_employee.sql             # S3-DBA-03
+│   ├── 20261110000100_employee_department_job_delete_checks.sql # S3-DBA-04
+│   ├── 20261110000200_hr_demo_data.sql                          # S3-DBA-05
+│   ├── 20261111000100_employee_search_indexes.sql               # S3-DBA-06
+│   ├── 20261112000100_sales_totals_and_line_amounts.sql         # S4-DBA-01
+│   ├── 20261113000100_payment_balance_view.sql                  # S4-DBA-02
+│   ├── 20261114000100_report_queries_and_views.sql              # S4-DBA-03
+│   ├── 20261115000100_audit_log_query_and_indexes.sql           # S4-DBA-04
+│   └── 20261116000100_sales_delete_check_detail.sql             # S4-DBA-05
+├── .env.example                        # Template for DATABASE_URL and RESTORE_DATABASE_URL
+├── .gitignore                          # Excludes .env, .venv/, and backups/
+└── requirements.txt                    # Python dependencies (psycopg2-binary, python-dotenv, etc.)
 
 
 
@@ -168,7 +211,7 @@ Anything else - Post it in the GC
 
 ---
 
-## ADDENDA (one per task ID)
+# ADDENDA (one per task ID)
 
 Each addendum below belongs to **one task** and can be read on its own. New tasks add a new addendum at the bottom.
 
@@ -191,7 +234,12 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | [S3-DBA-04](#addendum-s3-dba-04-child-record-delete-checks-for-employee-department-and-job) | S3-DBA-04 | `20261110000100_employee_department_job_delete_checks.sql` | `trg_check_children()`, HR delete-check indexes |
 | [S3-DBA-05](#addendum-s3-dba-05-hr-demo-data) | S3-DBA-05 | `20261110000200_hr_demo_data.sql` | Demo departments, jobs, employees and job history |
 | [S3-DBA-06](#addendum-s3-dba-06-indexes-and-backuprestore-script) | S3-DBA-06 | `20261111000100_employee_search_indexes.sql`, `db/test_search_performance.py`, `db/backup_restore.py` | Employee search indexes, extended performance check, backup and restore |
-
+| [S4-DBA-01](#addendum-s4-dba-01-sales-totals-and-line-amounts) | S4-DBA-01 | `20261112000100_sales_totals_and_line_amounts.sql` | `salesdetail_amounts`, `sales_totals`, `sales_total_amount()` |
+| [S4-DBA-02](#addendum-s4-dba-02-payment-balance-view) | S4-DBA-02 | `20261113000100_payment_balance_view.sql` | `sales_balances`, `customer_balances`, `sales_balance_amount()`, `payment_transno_ix` |
+| [S4-DBA-03](#addendum-s4-dba-03-report-queries-all-7-reports-module-queries) | S4-DBA-03 | `20261114000100_report_queries_and_views.sql` | `rpt_product_master`, `rpt_active_employees`, `rpt_all_employees`, `rpt_employee_job_history`, `rpt_top_customers()`, `rpt_top_products()`, `rpt_top_sales()`, `sales_salesdate_ix` |
+| [S4-DBA-04](#addendum-s4-dba-04-audit-log-query-with-filters) | S4-DBA-04 | `20261115000100_audit_log_query_and_indexes.sql` | `audit_log_view`, `search_audit_log()`, 5 `audit_log` indexes |
+| [S4-DBA-05](#addendum-s4-dba-05-verify-delete-rules-for-sales-with-details-or-payments) | S4-DBA-05 | `20261116000100_sales_delete_check_detail.sql` | `trg_check_children()` `DETAIL` message for `sales` |
+| [S4-DBA-06](#addendum-s4-dba-06-final-db-review-rebuild-from-migrations-backup-docs) | S4-DBA-06 | n/a (verification & docs PR) | Clean-slate migration rebuild drill, final security/schema audit, release backup |
 ---
 
 ## ADDENDUM 0: How to run the examples (all tasks)
@@ -3706,3 +3754,150 @@ Use this checklist when testing Sales soft delete and restore (`S4-DEV-07` / `S4
 - **Always surface `e.diag.message_detail` in the UI** so users know whether line items, payments, or both must be removed first.
 
 ## END OF ADDENDUM S4-DBA-05
+
+
+---
+
+## ADDENDUM S4-DBA-06: Final DB review: rebuild from migrations, backup, docs
+
+**Task:** Final DB review: rebuild from migrations, backup, docs (`S4-DBA-06`).
+**Migration file:** None (operational verification, backup drill, and documentation sign-off).
+**For:** the **DB Admin** (executing release readiness checks), **Developers** (final database object inventory), and **Testers** (confirming clean-state baseline before `S4-TST-05` full regression and `S4-TST-06` sign-off).
+
+---
+
+### Before you start
+
+- All 27 migration files in `supabase/migrations/` (`S1-DBA-01` through `S4-DBA-05`) are merged and applied on the primary team database.
+- `RESTORE_DATABASE_URL` in your `.env` points to your **secondary scratch Supabase project** (never the primary team database)[cite: 4].
+- PostgreSQL client tools (`pg_dump` and `pg_restore`, version >= database version) are installed and on `PATH`[cite: 4].
+
+---
+
+### 1. Clean-Slate Migration Rebuild Drill (Secondary Project Only)
+
+This drill proves that any developer, tester, or grading evaluator can take an empty PostgreSQL/Supabase instance and rebuild the entire HOPE database cleanly from `supabase/migrations/` using only `python db/migrate.py`[cite: 4].
+
+#### Step 1: Safety check — confirm `RESTORE_DATABASE_URL` is NOT the primary project
+Double-check `.env` so `DATABASE_URL` and `RESTORE_DATABASE_URL` have **different Supabase project refs**[cite: 4].
+
+#### Step 2: Reset the secondary scratch database (`RESTORE_DATABASE_URL`)
+In the **secondary project's** Supabase SQL Editor, wipe `public` and `supabase_migrations`:
+```sql
+-- RUN ONLY ON THE SECONDARY SCRATCH DATABASE (RESTORE_DATABASE_URL)
+DROP SCHEMA IF EXISTS public CASCADE;
+DROP SCHEMA IF EXISTS supabase_migrations CASCADE;
+CREATE SCHEMA public;
+GRANT ALL ON SCHEMA public TO postgres;
+GRANT ALL ON SCHEMA public TO public;
+```
+
+#### Step 3: Run all 27 migrations from scratch against the secondary database
+Temporarily point `DATABASE_URL` (or pass it inline in your terminal without saving to Git) to the secondary database and run `migrate.py`:
+```bash
+# PowerShell example (session-only environment override)
+$env:DATABASE_URL = $env:RESTORE_DATABASE_URL
+python db/migrate.py status   # Expected: 27 PENDING
+python db/migrate.py          # Expected: all 27 applied cleanly in order
+python db/migrate.py status   # Expected: 27 applied, 0 PENDING
+```
+*(Close that terminal afterward or reset `$env:DATABASE_URL` so your shell returns to `.env`'s primary `DATABASE_URL`.)*
+
+---
+
+### 2. Full Schema, Security, Trigger & Data Audit Query
+
+Run this single read-only verification block in the SQL Editor (on **both** the primary database and the rebuilt secondary database) to confirm zero drift:
+
+```sql
+-- 1. Migration count (expected: 27)
+SELECT count(*) AS applied_migrations FROM supabase_migrations.schema_migrations;
+
+-- 2. Base tables with Row-Level Security enabled (expected: 17 tables, all rls_enabled = true)
+SELECT count(*) AS total_tables,
+       count(*) FILTER (WHERE rowsecurity) AS rls_enabled_tables
+FROM pg_tables
+WHERE schemaname = 'public';
+
+-- 3. Public PostgREST exposure check for anon / authenticated (expected: 0 rows)
+SELECT grantee, table_name, privilege_type
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+  AND grantee IN ('anon', 'authenticated');
+
+-- 4. Public PostgREST function execution check (expected: 0 rows)
+SELECT grantee, routine_name, privilege_type
+FROM information_schema.role_routine_grants
+WHERE routine_schema = 'public'
+  AND grantee IN ('anon', 'authenticated', 'PUBLIC');
+
+-- 5. Complete view inventory (expected: 19 views)
+SELECT table_name
+FROM information_schema.views
+WHERE table_schema = 'public'
+ORDER BY table_name;
+
+-- 6. Complete function inventory (expected: 11 functions)
+SELECT routine_name
+FROM information_schema.routines
+WHERE routine_schema = 'public'
+ORDER BY routine_name;
+
+-- 7. Seeded RBAC sanity check (expected: 3 roles, 5 modules, 36 permissions)
+SELECT (SELECT count(*) FROM public.role WHERE NOT is_deleted)       AS roles,
+       (SELECT count(*) FROM public.module WHERE NOT is_deleted)     AS modules,
+       (SELECT count(*) FROM public.permission WHERE NOT is_deleted) AS permissions;
+```
+
+---
+
+### 3. Automated Regression & Final Release Backup
+
+#### Step 1: Run all automated Python DB checks against the primary database
+```bash
+python db/test_audit_user.py
+python db/test_search_performance.py
+```
+**Expected:**
+- `test_audit_user.py` prints six `PASS` lines and `All checks passed.`[cite: 4]
+- `test_search_performance.py` prints four `PASS` lines (Customer search, Product price lookup, Employee search, Employee current-job lookup) and exits with code `0`[cite: 4].
+
+#### Step 2: Take a clean pre-release backup and verify restore
+```bash
+# 1. Create backup (.dump + .counts.json inside backups/)
+python db/backup_restore.py backup
+
+# 2. Restore into the secondary scratch database with --clean and verify row counts
+python db/backup_restore.py restore backups/hope_YYYYMMDD_HHMMSS.dump --yes --clean
+```
+**Expected:** Ends with `PASS  Every table has the same number of rows as the backup.`[cite: 4] Paste the terminal output (with credentials redacted) into your `S4-DBA-06` PR description.
+
+---
+
+### 4. Final Object Inventory for Developers & Testers
+
+All database views and functions available to the Flask backend at the end of Sprint 4:
+
+| Category | Object Name | Purpose |
+|---|---|---|
+| **Active Views** | `app_user_active`, `customer_active`, `department_active`, `employee_active`, `job_active`, `jobhistory_active`, `module_active`, `payment_active`, `permission_active`, `pricehist_active`, `product_active`, `role_active`, `sales_active`, `salesdetail_active`, `user_permission_active` | Soft-delete filtered (`WHERE NOT is_deleted`) base views; `app_user_active` omits `password_hash`[cite: 3]. |
+| **Domain Views** | `product_current_price`, `employee_current_job`, `salesdetail_amounts`, `sales_totals`, `sales_balances`, `customer_balances` | Computed current prices, current HR assignments, historical line amounts, sale totals, and transaction/customer balances[cite: 3]. |
+| **Report Views** | `rpt_product_master`, `rpt_active_employees`, `rpt_all_employees`, `rpt_employee_job_history` | Reports 1–4 (`reports.productMaster`, `reports.activeEmployees`, `reports.allEmployees`, `reports.empJobHistory`). |
+| **Audit View** | `audit_log_view` | Enriches `audit_log` with `action_at_manila` and `changed_fields` (`text[]`). |
+| **Domain Functions** | `price_as_of(prodcode, date)`, `employee_job_as_of(empno, date)`, `sales_total_amount(transno)`, `sales_balance_amount(transno)` | Date-effective price/job lookups and single-transaction total/balance helpers[cite: 3]. |
+| **Report & Audit Functions** | `rpt_top_customers(start, end, top_n)`, `rpt_top_products(start, end, top_n)`, `rpt_top_sales(start, end, top_n)`, `search_audit_log(...)` | Parameterized Top-N date-range reports (Reports 5–7) and filtered paginated audit log search. |
+| **Trigger & Audit Functions** | `audit_user()`, `audit_stamp(action)`, `trg_set_stamp()`, `trg_audit_log()`, `trg_check_children()`, `trg_block_hard_delete()`, `trg_protect_audit_log()` | Automatic audit trail, Manila timestamps, soft-delete child protection, and append-only enforcement[cite: 3]. |
+
+---
+
+### Release Sign-Off Checklist (Include in `S4-DBA-06` PR)
+
+- [ ] `python db/migrate.py status` shows all 27 migrations `applied` on primary DB.
+- [ ] Clean-slate rebuild of all 27 migrations succeeded on secondary scratch DB (`RESTORE_DATABASE_URL`).
+- [ ] `anon` and `authenticated` have `0` table/view/routine grants (`rowsecurity = true` on all 17 tables)[cite: 3, 4].
+- [ ] `python db/test_audit_user.py` and `python db/test_search_performance.py` both pass[cite: 4].
+- [ ] `python db/backup_restore.py backup` + `restore --yes --clean` passed row-count verification[cite: 4].
+- [ ] `DBAdminMarkDowns/DB_ADMIN_README.md` updated with Section 10 project layout and Addenda `S4-DBA-01` through `S4-DBA-06`[cite: 4].
+- [ ] `.env` and `backups/` confirmed untracked in `git status`[cite: 4].
+
+## END OF ADDENDUM S4-DBA-06
