@@ -3303,3 +3303,159 @@ Use this checklist when executing **S4-TST-03** (*Report tests: all seven report
 - **Keep report aggregations in PostgreSQL.** Developers should call `rpt_*` views and functions directly rather than fetching raw tables and grouping in Python.
 
 ## END OF ADDENDUM S4-DBA-03
+
+
+---
+
+## ADDENDUM S4-DBA-04: Audit log query with filters
+
+**Task:** Audit log query with filters (`S4-DBA-04`).
+**Migration file:** `supabase/migrations/20261115000100_audit_log_query_and_indexes.sql`
+**For:** the **DB Admin** (apply, verify, and lock down), **Developers** (building the Superadmin Audit Log Viewer in `S4-DEV-08`), and **Testers** (verifying audit log entries, filters, and access restrictions in `S4-TST-04` and `S4-TST-05`).
+
+---
+
+### Before you start
+
+- `S1-DBA-02` (`audit_log`), `S1-DBA-06` (`audit_user()`), and `pg_trgm` extension (`extensions` schema) must be applied.
+- Check migration status:
+  ```bash
+  python db/migrate.py status
+  ```
+  `20261115000100_audit_log_query_and_indexes.sql` must show as `applied`. If it shows `PENDING`, run `python db/migrate.py`.
+
+---
+
+### What it adds
+
+| Object | Type | What it does |
+|---|---|---|
+| `audit_log_action_at_ix` | B-tree Index | Accelerates default reverse-chronological sorting (`action_at DESC, audit_id DESC`). |
+| `audit_log_table_action_at_ix` | B-tree Index | Accelerates filtering by `table_name` sorted by newest first. |
+| `audit_log_action_action_at_ix` | B-tree Index | Accelerates filtering by `action` (`ADD`, `EDIT`, `DELETE`, `RESTORE`). |
+| `audit_log_action_by_trgm_ix` | GIN Trigram Index | Accelerates `ILIKE` search on `action_by` (email / actor). |
+| `audit_log_record_key_trgm_ix` | GIN Trigram Index | Accelerates `ILIKE` search on `record_key` (e.g., `TR000001`, `C0001`, `00001`). |
+| `audit_log_view` | View | Adds `action_at_manila` (formatted `Asia/Manila` timestamp) and `changed_fields` (`text[]` listing modified columns on `EDIT` rows, excluding `stamp`). |
+| `search_audit_log(...)` | Function | Parameterized filter + pagination query supporting `table_name`, `action`, `action_by`, `search`, `start_date`, `end_date`, `limit`, and `offset`, plus `total_count` window column. |
+
+### Filter & timezone rules
+
+| Rule | Behavior |
+|---|---|
+| **Timezone alignment** | `p_start_date` and `p_end_date` are evaluated against `(action_at AT TIME ZONE 'Asia/Manila')::date` so date filters match the Philippine timestamps printed in `stamp` and `action_at_manila`. |
+| **Optional parameters** | Passing `NULL` or `''` for any filter ignores that filter. Calling `search_audit_log()` with no arguments returns the newest 50 rows across all tables. |
+| **Page size bounds** | `p_limit` is clamped between `1` and `500` (default `50`); `p_offset` is clamped to `>= 0`. |
+| **Total count included** | Every returned row includes `total_count` (total matching rows before `LIMIT`/`OFFSET`) so the UI can render page numbers (`Page X of Y`) in a single query. |
+| **Append-only protection** | `audit_log` remains strictly append-only (`trg_protect_audit_log` blocks `UPDATE`, `DELETE`, and `TRUNCATE`). |
+
+---
+
+### 1. For the DB Admin: Apply, check, and verify
+
+#### Step 1: Apply the migration
+```bash
+python db/migrate.py
+```
+
+#### Step 2: Check indexes, view, function, and API lockdown (SQL Editor, read-only)
+```sql
+-- 1. Confirm all 5 audit_log indexes exist
+select indexname from pg_indexes
+where schemaname = 'public' and tablename = 'audit_log' and indexname like 'audit_log_%\_ix'
+order by indexname;                                                                               -- 5 rows
+
+-- 2. Confirm view and function exist
+select table_name from information_schema.views
+where table_schema = 'public' and table_name = 'audit_log_view';                                  -- 1 row
+
+select routine_name from information_schema.routines
+where routine_schema = 'public' and routine_name = 'search_audit_log';                            -- 1 row
+
+-- 3. Confirm PostgREST public roles (anon, authenticated) have zero privileges
+select grantee, table_name, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'public'
+  and table_name in ('audit_log', 'audit_log_view')
+  and grantee in ('anon', 'authenticated');                                                       -- 0 rows
+```
+
+#### Step 3: Smoke-test filtered queries (read-only)
+```sql
+-- Latest 10 audit entries across all tables
+select audit_id, action_at_manila, table_name, action, record_key, action_by, changed_fields, total_count
+from public.search_audit_log(null, null, null, null, null, null, 10, 0);
+
+-- Filter by table = 'customer' and action = 'EDIT'
+select audit_id, action_at_manila, record_key, action_by, changed_fields, old_values, new_values
+from public.search_audit_log('customer', 'EDIT', null, null, null, null, 20, 0);
+```
+
+---
+
+### 2. For Developers: Using `search_audit_log` in the Audit Log Viewer (`S4-DEV-08`)
+
+#### A. Access control rule
+- **Superadmin only:** Check `session["user"]["role_code"] == "superadmin"` on every route and API endpoint serving the Audit Log Viewer. Return `403 Forbidden` for `admin` and `user` roles.
+
+#### B. Calling `search_audit_log(...)` from Python/Flask
+Escape `%` and `_` in free-text inputs (`action_by`, `search`) before passing them to SQL so literal underscores in emails or keys are matched accurately:
+
+```python
+def escape_like(value: str | None) -> str | None:
+    if not value or not value.strip():
+        return None
+    return value.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+sql = """
+    SELECT audit_id, table_name, action, record_key, action_by,
+           action_at_manila, changed_fields, old_values, new_values, total_count
+      FROM public.search_audit_log(%s, %s, %s, %s, %s, %s, %s, %s)
+"""
+params = (
+    table_name or None,          # e.g. 'customer', 'sales', 'payment', or None
+    action or None,              # 'ADD', 'EDIT', 'DELETE', 'RESTORE', or None
+    escape_like(action_by),      # partial actor email/name or None
+    escape_like(search),         # partial record_key / table / actor or None
+    start_date or None,          # 'YYYY-MM-DD' or None
+    end_date or None,            # 'YYYY-MM-DD' or None
+    page_size,                   # e.g. 25 or 50
+    (page - 1) * page_size,      # offset
+)
+```
+
+#### C. Dropdown options for the UI filter bar
+- **Action dropdown:** `ALL`, `ADD`, `EDIT`, `DELETE`, `RESTORE`
+- **Table dropdown:** Can be populated dynamically with `SELECT DISTINCT table_name FROM public.audit_log ORDER BY table_name;` (or static list: `customer`, `product`, `pricehist`, `department`, `job`, `employee`, `jobhistory`, `sales`, `salesdetail`, `payment`).
+- **Diff / Details modal:** Use `changed_fields` to highlight modified keys between `old_values` and `new_values` when `action = 'EDIT'`.
+
+---
+
+### 3. For Testers: Verification & Acceptance Checklist
+
+Use this checklist when testing the Audit Log Viewer (`S4-DEV-08` / `S4-TST-04` / `S4-TST-05`):
+
+| Test Case | Steps to Execute | Expected Result |
+|---|---|---|
+| **TC-01: Superadmin-only access** | Log in as `user` and `admin`, then attempt to view the sidebar link or navigate directly to the Audit Log URL. | Link is hidden; direct URL access returns `403 Forbidden`. Only `superadmin` can open it. |
+| **TC-02: ADD / EDIT / DELETE / RESTORE capture** | Perform one Add, Edit, Soft Delete, and Restore on a record (e.g., a Customer or Sale) while signed in as a known user, then refresh the Audit Log Viewer. | Four entries appear with matching `table_name`, `action`, `record_key`, `action_by` (logged-in user's email), and `changed_fields` populated on the `EDIT` row. |
+| **TC-03: Filter by table & action** | Select `table_name = 'sales'` and `action = 'ADD'`. | Only `ADD` entries for `sales` are displayed, and pagination total updates to match. |
+| **TC-04: Filter by actor & record key** | Search by a user's email in `action_by` and a transaction/customer code in `search`. | Matching rows return case-insensitively (`ILIKE`); underscores (`_`) in emails do not act as wildcards. |
+| **TC-05: Date range filter (Manila time)** | Filter with `start_date` and `end_date` set to today's Philippine date. | Today's actions appear; actions outside the date range are excluded. |
+| **TC-06: Pagination** | Navigate between Page 1 and Page 2 when `total_count > page_size`. | Rows advance without duplicates or skips, and `total_count` stays consistent across pages. |
+
+---
+
+### Common errors (S4-DBA-04)
+
+| Error says | Cause |
+|---|---|
+| `operator class "gin_trgm_ops" does not exist` | `pg_trgm` extension is not enabled in the `extensions` schema (`20261026000100_enable_extensions.sql`). |
+| `action_by` shows `postgres.xxxx` instead of a user's email | A Developer route wrote to a table without calling `withUser(...)` (`set_config('app.username', ..., true)`). |
+| `audit_log is append-only.` | Someone attempted an `UPDATE` or `DELETE` on `audit_log`. This trigger protection is intentional. |
+
+### Rules (S4-DBA-04)
+
+- **Never edit a merged migration.** Fix any future filter or column changes with a new timestamped migration.
+- **Never attach `trg_audit_log` to `app_user` or `password_reset_token` without stripping `password_hash` and `token_hash`** from `to_jsonb(OLD)` / `to_jsonb(NEW)`.
+
+## END OF ADDENDUM S4-DBA-04
