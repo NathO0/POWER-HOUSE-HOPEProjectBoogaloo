@@ -147,22 +147,24 @@ Golden rules
 
 
 ## 10. Project layout 
+### Note: This layout encompasses what files is made by the DB Admin
 
+```
 power-house-hopeproject/
-├── app/                                # Python web application (routes, auth, RBAC, templates, static)
-├── db/                                 # DB Admin CLI utilities and automated verification scripts
-│   ├── migrate.py                      # Sequential transactional migration runner (status / apply)
-│   ├── issue_set_password_links.py     # One-time SHA-256 token generator for initial superadmin passwords
-│   ├── test_audit_user.py              # Automated audit_user() & transaction-local session test
-│   ├── test_search_performance.py      # Synthetic 25k–75k row index benchmark (Customer, Product, HR)
-│   └── backup_restore.py               # Safe pg_dump / pg_restore wrapper with row-count verification
-├── DBAdminMarkDowns/                   # DB Admin & cross-role SQL reference manuals
-│   ├── DB_ADMIN_README.md              # Master setup guide + Addenda S1-DBA-03 through S4-DBA-06
+├── app/                                                         # Python web application (routes, auth, RBAC, templates, static)
+├── db/                                                          # DB Admin CLI utilities and automated verification scripts
+│   ├── migrate.py                                               # Sequential transactional migration runner (status / apply)
+│   ├── issue_set_password_links.py                              # One-time SHA-256 token generator for initial superadmin passwords
+│   ├── test_audit_user.py                                       # Automated audit_user() & transaction-local session test
+│   ├── test_search_performance.py                               # Synthetic 25k–75k row index benchmark (Customer, Product, HR)
+│   └── backup_restore.py                                        # Safe pg_dump / pg_restore wrapper with row-count verification
+├── DBAdminMarkDowns/                                            # DB Admin & cross-role SQL reference manuals
+│   ├── DB_ADMIN_README.md                                       # Master setup guide + Addenda S1-DBA-03 through S4-DBA-06
 │   ├── SPRINT2_TEST_DATA_ASSUMPTIONS.md
 │   └── SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md
-├── docs/                               # Sprint planning and test documentation
-├── Tester/                             # QA test plans and execution checklists
-├── supabase/migrations/                # 27 sequential, immutable SQL migrations (Sprints 1–4)
+├── docs/                                                        # Sprint planning and test documentation
+├── Tester/                                                      # QA test plans and execution checklists
+├── supabase/migrations/                                         # 27 sequential, immutable SQL migrations (Sprints 1–4)
 │   ├── 20261026000100_enable_extensions.sql                     # S1-DBA-01
 │   ├── 20261031000100_hope_base_tables.sql                      # S1-DBA-02
 │   ├── 20261031000200_hope_sample_data.sql                      # S1-DBA-02
@@ -190,10 +192,10 @@ power-house-hopeproject/
 │   ├── 20261114000100_report_queries_and_views.sql              # S4-DBA-03
 │   ├── 20261115000100_audit_log_query_and_indexes.sql           # S4-DBA-04
 │   └── 20261116000100_sales_delete_check_detail.sql             # S4-DBA-05
-├── .env.example                        # Template for DATABASE_URL and RESTORE_DATABASE_URL
-├── .gitignore                          # Excludes .env, .venv/, and backups/
-└── requirements.txt                    # Python dependencies (psycopg2-binary, python-dotenv, etc.)
-
+├── .env.example                                                 # Template for DATABASE_URL and RESTORE_DATABASE_URL
+├── .gitignore                                                   # Excludes .env, .venv/, and backups/
+└── requirements.txt                                             # Python dependencies (psycopg2-binary, python-dotenv, etc.)
+```
 
 
 ## 11. Who to ask
@@ -218,6 +220,8 @@ Each addendum below belongs to **one task** and can be read on its own. New task
 | Addendum | Task | Migration file(s) | What it covers |
 |---|---|---|---|
 | [0](#addendum-0-how-to-run-the-examples-all-tasks) | All tasks | n/a | How to run the sample SQL safely |
+| [S1-DBA-01](#addendum-s1-dba-01-team-database-setup-migration-runner-and-student-setup-readme) | S1-DBA-01 | `db/migrate.py`, `supabase/migrations/20261026000100_enable_extensions.sql`, `.env.example`, `.gitignore`, `requirements.txt` | Team database, migration runner, setup README |
+| [S1-DBA-02](#addendum-s1-dba-02-hope-base-tables-and-sample-data) | S1-DBA-02 | `20261031000100` to `20261031000400` | HOPE base tables, sample data, audit and soft delete, lock-down |
 | [S1-DBA-03](#addendum-s1-dba-03-login-and-rights-tables) | S1-DBA-03 | `20261101000100_auth_rights_tables.sql`, `20261101000200_auth_rights_soft_delete_and_lock_down.sql` | `app_user`, `role`, `module`, `permission`, `user_permission` |
 | [S1-DBA-04](#addendum-s1-dba-04-password-reset-token-table) | S1-DBA-04 | `20261102000100_password_reset_token.sql` | `password_reset_token` |
 | [S1-DBA-05](#addendum-s1-dba-05-seed-data) | S1-DBA-05 | `20261102000200_seed_roles_modules_rights.sql`, `20261102000300_seed_superadmin_accounts.sql`, `db/issue_set_password_links.py` | Roles, modules, the 36 rights, superadmin accounts, one-time set-password links |
