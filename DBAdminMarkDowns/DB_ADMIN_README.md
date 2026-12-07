@@ -3124,3 +3124,182 @@ Use this checklist when executing **S4-TST-02** (*Payment and balance tests*):
 - **Do not store running balances in `sales` or `customer` tables.** Computing `balance` dynamically in `sales_balances` and `customer_balances` prevents desynchronization when line items or payments are edited or soft-deleted.
 
 ## END OF ADDENDUM S4-DBA-02
+
+
+---
+
+## ADDENDUM S4-DBA-03: Report queries (all 7 Reports module queries)
+
+**Task:** Report queries: master list, active/all employees, employee job history, Top Customers/Products/Sales (date range, Top N) (`S4-DBA-03`).
+**Migration file:** `supabase/migrations/20261114000100_report_queries_and_views.sql`
+**For:** the **DB Admin** (apply, verify, and lock down), **Developers** (building Reports Part 1 & 2 in `S4-DEV-04` and `S4-DEV-05`), and **Testers** (testing all 7 reports, filters, and permissions in `S4-TST-03`).
+
+---
+
+### Before you start
+
+- `S4-DBA-01` (`salesdetail_amounts`, `sales_totals`) and `S4-DBA-02` (`sales_balances`) must be applied first.
+- Check migration status:
+  ```bash
+  python db/migrate.py status
+  ```
+  `20261114000100_report_queries_and_views.sql` must show as `applied`. If it shows `PENDING`, run `python db/migrate.py`.
+
+---
+
+### What it adds (mapped to the 7 permission codes)
+
+| # | Report Name | Required Right (`permission`) | Database Object | Filter Parameters |
+|---|---|---|---|---|
+| 1 | Product Master List | `reports.productMaster` | `rpt_product_master` (View) | None (all active products) |
+| 2 | Active Employees | `reports.activeEmployees` | `rpt_active_employees` (View) | None (`NOT is_deleted` and `sepdate IS NULL`) |
+| 3 | All Employees | `reports.allEmployees` | `rpt_all_employees` (View) | None (`NOT is_deleted`, includes separated) |
+| 4 | Employee Job History | `reports.empJobHistory` | `rpt_employee_job_history` (View) | Optional `empno` / `deptcode` filter in `WHERE` |
+| 5 | Top Customers | `reports.topCustomers` | `rpt_top_customers(start_date, end_date, top_n)` | `p_start_date`, `p_end_date`, `p_top_n` |
+| 6 | Top Products | `reports.topProducts` | `rpt_top_products(start_date, end_date, top_n)` | `p_start_date`, `p_end_date`, `p_top_n` |
+| 7 | Top Sales | `reports.topSales` | `rpt_top_sales(start_date, end_date, top_n)` | `p_start_date`, `p_end_date`, `p_top_n` |
+
+Also adds `sales_salesdate_ix` (`sales(salesdate DESC) WHERE NOT is_deleted`) so date-range queries stay fast as sales grow.
+
+### Key business rules
+
+| Rule | How the database enforces it |
+|---|---|
+| **Active Employees vs. All Employees** | `rpt_active_employees` filters `WHERE sepdate IS NULL` (excludes staff who resigned/separated, such as `00015` and `E0002`). `rpt_all_employees` includes them and labels `employment_status` as `'Active'` or `'Separated'`. Both exclude soft-deleted (`is_deleted = true`) employees. |
+| **Historical pricing in Top Products / Customers / Sales** | Uses `salesdetail_amounts` and `sales_balances`, so revenue always reflects the unit price on `salesdate`, never today's price. |
+| **Optional date bounds** | Passing `NULL` for `p_start_date` or `p_end_date` leaves that bound open (so passing `(NULL, NULL, 10)` returns all-time Top 10). |
+| **Minimum Top N guard** | `GREATEST(COALESCE(p_top_n, 10), 1)` prevents invalid `0` or negative limits and defaults to `10` if omitted. |
+| **Zero-amount exclusion in Top-N** | Customers, products, or empty draft sales with `0.00` total in the selected period are excluded from Top-N rankings. |
+
+---
+
+### 1. For the DB Admin: Apply, check, and verify
+
+#### Step 1: Apply the migration
+```bash
+python db/migrate.py
+```
+
+#### Step 2: Check objects, index, and API lockdown (SQL Editor, read-only)
+```sql
+-- 1. Confirm all 4 report views exist
+select table_name from information_schema.views
+where table_schema = 'public'
+  and table_name in ('rpt_product_master', 'rpt_active_employees', 'rpt_all_employees', 'rpt_employee_job_history')
+order by table_name;                                                                              -- 4 rows
+
+-- 2. Confirm all 3 Top-N report functions exist
+select routine_name from information_schema.routines
+where routine_schema = 'public'
+  and routine_name in ('rpt_top_customers', 'rpt_top_products', 'rpt_top_sales')
+order by routine_name;                                                                            -- 3 rows
+
+-- 3. Confirm sales_salesdate_ix exists
+select indexname from pg_indexes
+where schemaname = 'public' and indexname = 'sales_salesdate_ix';                                 -- 1 row
+
+-- 4. Confirm PostgREST public roles (anon, authenticated) have zero privileges
+select grantee, table_name, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'public'
+  and table_name like 'rpt\_%'
+  and grantee in ('anon', 'authenticated');                                                       -- 0 rows
+```
+
+#### Step 3: Smoke-test all 7 reports on sample/demo data (read-only)
+```sql
+-- Reports 1–4 row counts
+select 'rpt_product_master' as report, count(*) as rows from public.rpt_product_master
+union all
+select 'rpt_active_employees', count(*) from public.rpt_active_employees
+union all
+select 'rpt_all_employees', count(*) from public.rpt_all_employees
+union all
+select 'rpt_employee_job_history', count(*) from public.rpt_employee_job_history;
+
+-- Verify Active Employees < All Employees (separated employees excluded from Active)
+select empno, full_name, employment_status, sepdate
+from public.rpt_all_employees
+where sepdate is not null;
+
+-- Reports 5–7 (All-time Top 5 and 2011 date-range Top 5)
+select * from public.rpt_top_customers(null, null, 5);
+select * from public.rpt_top_products('2011-01-01', '2011-12-31', 5);
+select * from public.rpt_top_sales('2011-01-01', '2011-12-31', 5);
+```
+
+---
+
+### 2. For Developers: How to call each report in Python/Flask
+
+Every report route **must check the user's corresponding `reports.*` permission** on the server before running the query (Superadmin bypasses per-action checks as usual).
+
+#### Part 1 Reports (`S4-DEV-04`)
+```python
+# 1. Product Master List (requires 'reports.productMaster')
+SELECT prodcode, description, unit, current_unitprice
+  FROM public.rpt_product_master;
+
+# 2. Active Employees (requires 'reports.activeEmployees')
+SELECT empno, full_name, gender, birthdate, hiredate, jobcode, jobdesc, deptcode, deptname, job_since
+  FROM public.rpt_active_employees;
+
+# 3. All Employees (requires 'reports.allEmployees')
+SELECT empno, full_name, gender, birthdate, hiredate, sepdate, employment_status, jobdesc, deptname
+  FROM public.rpt_all_employees;
+
+# 4. Employee Job History (requires 'reports.empJobHistory')
+# Optional filter by employee (%s IS NULL OR empno = %s)
+SELECT empno, full_name, effdate, jobcode, jobdesc, deptcode, deptname, salary
+  FROM public.rpt_employee_job_history
+ WHERE (%s IS NULL OR empno = %s);
+```
+
+#### Part 2 Reports (`S4-DEV-05`)
+Pass `(start_date, end_date, top_n)` as bound parameters (`None` when a date input is left blank):
+```python
+# 5. Top Customers (requires 'reports.topCustomers')
+SELECT rank_no, custno, custname, payterm, transaction_count, total_sales, total_paid, total_balance
+  FROM public.rpt_top_customers(%s, %s, %s);
+
+# 6. Top Products (requires 'reports.topProducts')
+SELECT rank_no, prodcode, description, unit, order_count, total_quantity, total_revenue
+  FROM public.rpt_top_products(%s, %s, %s);
+
+# 7. Top Sales (requires 'reports.topSales')
+SELECT rank_no, transno, salesdate, custno, custname, salesperson_name, line_count, total_amount, payment_status
+  FROM public.rpt_top_sales(%s, %s, %s);
+```
+
+---
+
+### 3. For Testers: Verification & Acceptance Checklist
+
+Use this checklist when executing **S4-TST-03** (*Report tests: all seven reports — date range, Top N, per-report rights, Print / Save as PDF*):
+
+| Test Case | Steps to Execute | Expected Result |
+|---|---|---|
+| **TC-01: Per-report permission gating** | Log in as a `user` granted only `reports.productMaster` (and denied the other 6 `reports.*` rights). Try opening the Reports menu and navigating directly to the other 6 report URLs. | Only Product Master List is accessible; direct requests to the other 6 reports return `403 Forbidden`. |
+| **TC-02: Product Master List accuracy** | Run Product Master List and compare with the Product module. | Lists all active products (`is_deleted = false`), displays `—` where `current_unitprice` is `NULL` (e.g., `DM0006`), and excludes deleted products (`DM0004`). |
+| **TC-03: Active vs. All Employees** | Run both employee reports side by side. | Separated employees (e.g., `00015`, `E0002`) appear in **All Employees** with status `Separated` and their `sepdate`, but are excluded from **Active Employees**. Deleted employees (`E0003`) appear in neither. |
+| **TC-04: Employee Job History** | Run Employee Job History (all employees and filtered to a single employee). | Rows are ordered newest-effective-date first per employee, exclude soft-deleted job history rows (e.g., `E0008`'s `2026-10-01` row), and display formatted salaries. |
+| **TC-05: Top N limit enforcement** | Run Top Customers, Top Products, and Top Sales with `Top N = 3`, `5`, and `10`. | Each report returns at most `N` rows ranked strictly in descending order of total sales / revenue / amount. |
+| **TC-06: Date range filtering** | Run Top Customers, Top Products, and Top Sales with a narrow date range (e.g., `2011-01-01` to `2011-03-31`) vs. blank dates. | Only transactions whose `salesdate` falls inclusively within `[start_date, end_date]` are aggregated; transactions outside the range are excluded. |
+| **TC-07: Soft-deleted sales/lines excluded** | Soft-delete a sale header or line item and re-run Top Customers, Top Products, and Top Sales. | Deleted sales and deleted line items immediately disappear from all three Top-N reports. |
+
+---
+
+### Common errors (S4-DBA-03)
+
+| Error says | Cause |
+|---|---|
+| `relation "public.sales_balances" does not exist` | `S4-DBA-02` (`20261113000100_payment_balance_view.sql`) has not been applied yet. Apply `S4-DBA-01` and `S4-DBA-02` first. |
+| `function public.rpt_top_customers(unknown, unknown, integer) is not unique` | Passing literal `NULL` without casting in raw SQL (`rpt_top_customers(null, null, 5)` works because only one overload exists; avoid creating overloaded signatures). |
+| `permission denied for view rpt_product_master` (or function `rpt_top_*`) | Request came through Supabase's public PostgREST API. Always query through the Flask server's `DATABASE_URL` pool. |
+
+### Rules (S4-DBA-03)
+
+- **Never edit a merged migration.** Add a new timestamped migration if report columns or sort orders need adjustment.
+- **Keep report aggregations in PostgreSQL.** Developers should call `rpt_*` views and functions directly rather than fetching raw tables and grouping in Python.
+
+## END OF ADDENDUM S4-DBA-03
