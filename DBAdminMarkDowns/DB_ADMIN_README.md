@@ -2701,7 +2701,7 @@ A backup holds **password hashes, personal data and salaries**. Do not commit it
 
 ---
 
-# ADDENDUM S4-DBA-01: Sales totals and line amounts
+## ADDENDUM S4-DBA-01: Sales totals and line amounts
 
 **Task:** Query: sales totals and line amounts (`S4-DBA-01`).
 **Migration file:** `supabase/migrations/20261112000100_sales_totals_and_line_amounts.sql`
