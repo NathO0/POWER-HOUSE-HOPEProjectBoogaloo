@@ -2928,3 +2928,199 @@ Use this checklist when executing **S4-TST-01** (*sales transaction and price-as
 * **Keep calculations in the database.** `salesdetail_amounts` and `sales_totals` are the single source of truth for line amounts and transaction totals across the Sales, Payments, and Reports modules.
 
 ## END OF ADDENDUM S4-DBA-01
+
+
+---
+
+## ADDENDUM S4-DBA-02: Payment balance view
+
+**Task:** Payment balance view (`S4-DBA-02`).
+**Migration file:** `supabase/migrations/20261113000100_payment_balance_view.sql`
+**For:** the **DB Admin** (apply, verify, and lock down), **Developers** (building Record Payment in `S4-DEV-03` and Balance Views in `S4-DEV-06`), and **Testers** (executing payment and balance tests in `S4-TST-02`).
+
+---
+
+### Before you start
+
+- `S4-DBA-01` (`20261112000100_sales_totals_and_line_amounts.sql`) must be applied first because `sales_balances` builds on `public.sales_totals`.
+- Check migration status:
+  ```bash
+  python db/migrate.py status
+  ```
+  `20261113000100_payment_balance_view.sql` must show as `applied`. If it shows `PENDING`, run `python db/migrate.py`.
+
+---
+
+### What it adds
+
+| Object | Type | What it does |
+|---|---|---|
+| `sales_balances` | View | Active sales transactions with `total_amount`, `payment_count`, `amount_paid`, `balance` (`total_amount - amount_paid`), `last_paydate`, and `payment_status`. |
+| `customer_balances` | View | Active customers with aggregated `transaction_count`, `total_sales`, `total_paid`, `total_balance`, and `unpaid_or_partial_count`. |
+| `sales_balance_amount(transno)` | Function | Returns the remaining active balance (`numeric(12,2)`) for a single transaction number. |
+| `payment_transno_ix` | Partial Index | Indexes `payment(transno) WHERE NOT is_deleted` to speed up per-transaction payment sums and delete-rule checks (`S4-DBA-05`). |
+
+### The balance & status rules
+
+| Condition | `balance` | `payment_status` |
+|---|---|---|
+| `total_amount = 0` and `amount_paid = 0` | `0.00` | `No Lines` |
+| `amount_paid = 0` and `total_amount > 0` | `total_amount` | `Unpaid` |
+| `0 < amount_paid < total_amount` | `total_amount - amount_paid` | `Partial` |
+| `amount_paid >= total_amount` (and `total_amount > 0`) | `0.00` (or negative if overpaid) | `Paid` |
+| Soft-deleted payment (`payment.is_deleted = true`) | Excluded from `amount_paid` and `payment_count` | Recalculates automatically |
+| Soft-deleted sale (`sales.is_deleted = true`) | Excluded from `sales_balances` and `customer_balances` | Excluded |
+
+---
+
+### 1. For the DB Admin: Apply, check, and verify
+
+#### Step 1: Apply the migration
+```bash
+python db/migrate.py
+```
+
+#### Step 2: Check objects, index, and API lockdown (SQL Editor, read-only)
+```sql
+-- 1. Confirm both views, function, and index exist
+select table_name from information_schema.views
+where table_schema = 'public' and table_name in ('sales_balances', 'customer_balances');         -- 2 rows
+
+select routine_name from information_schema.routines
+where routine_schema = 'public' and routine_name = 'sales_balance_amount';                        -- 1 row
+
+select indexname from pg_indexes
+where schemaname = 'public' and indexname = 'payment_transno_ix';                                 -- 1 row
+
+-- 2. Confirm PostgREST public roles (anon, authenticated) have zero privileges
+select grantee, table_name, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'public'
+  and table_name in ('sales_balances', 'customer_balances')
+  and grantee in ('anon', 'authenticated');                                                       -- 0 rows
+```
+
+#### Step 3: Verify against sample data (read-only)
+```sql
+-- Check sample transaction balances and statuses
+select payment_status, count(*) as tx_count, sum(total_amount) as sales_sum, sum(amount_paid) as paid_sum, sum(balance) as balance_sum
+from public.sales_balances
+group by payment_status
+order by payment_status;
+
+-- Check top customer balances
+select custno, custname, transaction_count, total_sales, total_paid, total_balance, unpaid_or_partial_count
+from public.customer_balances
+where transaction_count > 0
+order by total_balance desc, custno
+limit 10;
+```
+
+#### Step 4: Edge-case test (rolls back automatically, nothing saved)
+Run as a single block in the SQL Editor to verify `Unpaid -> Partial -> Paid` transitions and soft-deleted payment reversal:
+```sql
+do $$
+declare
+    v_cust   text;
+    v_emp    text;
+    v_s1     text;  v_b1 numeric;
+    v_s2     text;  v_b2 numeric;
+    v_s3     text;  v_b3 numeric;
+    v_s4     text;  v_b4 numeric;
+begin
+    select custno into v_cust from customer where not is_deleted order by custno limit 1;
+    select empno  into v_emp  from employee where not is_deleted order by empno  limit 1;
+
+    insert into product (prodcode, description, unit) values ('ZP9001', 'Balance Test Item', 'pc');
+    insert into pricehist (effdate, prodcode, unitprice) values ('2026-01-01', 'ZP9001', 500.00);
+
+    -- Sale for 1,000.00 (qty 2 @ 500.00)
+    insert into sales (transno, salesdate, custno, empno) values ('ZB000001', '2026-05-01', v_cust, v_emp);
+    insert into salesdetail (transno, prodcode, quantity) values ('ZB000001', 'ZP9001', 2);
+
+    -- 1. Before any payment -> Unpaid, balance = 1000.00
+    select payment_status, balance into v_s1, v_b1 from public.sales_balances where transno = 'ZB000001';
+
+    -- 2. First payment of 400.00 -> Partial, balance = 600.00
+    insert into payment (orno, paydate, amount, transno) values ('OR900001', '2026-05-05', 400.00, 'ZB000001');
+    select payment_status, balance into v_s2, v_b2 from public.sales_balances where transno = 'ZB000001';
+
+    -- 3. Second payment of 600.00 -> Paid, balance = 0.00
+    insert into payment (orno, paydate, amount, transno) values ('OR900002', '2026-05-10', 600.00, 'ZB000001');
+    select payment_status, balance into v_s3, v_b3 from public.sales_balances where transno = 'ZB000001';
+
+    -- 4. Soft-delete second payment -> reverts to Partial, balance = 600.00
+    update payment set is_deleted = true where orno = 'OR900002';
+    select payment_status, balance into v_s4, v_b4 from public.sales_balances where transno = 'ZB000001';
+
+    raise exception 'TEST RESULT (rolled back, nothing saved): unpaid=% (%) | partial=% (%) | paid=% (%) | after_delete=% (%)',
+        v_s1, v_b1, v_s2, v_b2, v_s3, v_b3, v_s4, v_b4;
+end;
+$$;
+```
+**Expected message:** `unpaid=Unpaid (1000.00) | partial=Partial (600.00) | paid=Paid (0.00) | after_delete=Partial (600.00)`. (The SQL Editor displays `raise exception` as an error—this is intentional so the transaction rolls back cleanly.)
+
+---
+
+### 2. For Developers: How to use these views in Python/Flask
+
+#### A. Per-transaction balance view (`S4-DEV-06` & `S4-DEV-03`)
+```python
+sql = """
+    SELECT transno, salesdate, custno, custname, payterm,
+           salesperson_name, line_count, total_amount,
+           payment_count, amount_paid, balance, last_paydate, payment_status
+      FROM public.sales_balances
+     WHERE (%s = '' OR transno ILIKE %s OR custname ILIKE %s)
+       AND (%s = 'ALL' OR payment_status = %s)
+     ORDER BY salesdate DESC, transno DESC
+"""
+```
+
+#### B. Per-customer balance view (`S4-DEV-06`)
+```python
+sql = """
+    SELECT custno, custname, address, payterm,
+           transaction_count, total_sales, total_paid, total_balance, unpaid_or_partial_count
+      FROM public.customer_balances
+     WHERE (%s = '' OR custno ILIKE %s OR custname ILIKE %s)
+     ORDER BY total_balance DESC, custname ASC
+"""
+```
+
+#### C. Recording a payment (`S4-DEV-03`)
+1. Before inserting into `payment`, check the transaction's current balance using `SELECT public.sales_balance_amount(%s)` (or read `balance` from `sales_balances`).
+2. Validate in Python that `amount > 0` and (unless overpayments are allowed by business rules) `amount <= balance`.
+3. Wrap the `INSERT INTO payment (orno, paydate, amount, transno) ...` in `withUser(...)` so `stamp` and `audit_log` record the logged-in user.
+
+---
+
+### 3. For Testers: Verification & Acceptance Checklist
+
+Use this checklist when executing **S4-TST-02** (*Payment and balance tests*):
+
+| Test Case | Steps to Execute | Expected Result |
+|---|---|---|
+| **TC-01: New sale starts Unpaid** | Create a sale with line items totaling `1,000.00` and no payments. | `sales_balances` shows `amount_paid = 0.00`, `balance = 1,000.00`, and `payment_status = 'Unpaid'`. |
+| **TC-02: Partial payment updates balance** | Record a payment of `400.00` against that transaction. | `amount_paid = 400.00`, `balance = 600.00`, `payment_count = 1`, and `payment_status = 'Partial'`. |
+| **TC-03: Final payment marks Paid** | Record a second payment of `600.00` against the same transaction. | `amount_paid = 1,000.00`, `balance = 0.00`, `payment_count = 2`, and `payment_status = 'Paid'`. |
+| **TC-04: Customer balance aggregation** | Open the Customer Balance view for a customer with multiple transactions (some Paid, some Partial/Unpaid). | `total_sales`, `total_paid`, and `total_balance` equal the exact sums across all of that customer's active transactions. |
+| **TC-05: Soft-deleting a payment** | Soft-delete an active payment (`payment.is_deleted = true`). | `amount_paid` decreases by the deleted payment's amount, `balance` increases accordingly, and `payment_status` updates (`Paid` -> `Partial` or `Unpaid`). |
+| **TC-06: Editing sale lines recalculates balance** | Add or remove a line item on a `Partial` or `Paid` sale. | `total_amount` and `balance` recalculate automatically (`new_total_amount - amount_paid`). |
+
+---
+
+### Common errors (S4-DBA-02)
+
+| Error says | Cause |
+|---|---|
+| `relation "public.sales_totals" does not exist` | `S4-DBA-01` (`20261112000100_sales_totals_and_line_amounts.sql`) is not applied yet. Apply it first. |
+| `duplicate key value violates unique constraint "payment_pkey"` | The Official Receipt number (`orno`) already exists (including soft-deleted payment rows). Ensure auto-numbering checks `payment` without filtering `is_deleted`. |
+| `permission denied for view sales_balances` (or `customer_balances`) | The call came through Supabase's public PostgREST API. Always query via the Flask server's `DATABASE_URL` pool. |
+
+### Rules (S4-DBA-02)
+
+- **Never edit a merged migration.** Fix any future status label or view changes with a new timestamped migration.
+- **Do not store running balances in `sales` or `customer` tables.** Computing `balance` dynamically in `sales_balances` and `customer_balances` prevents desynchronization when line items or payments are edited or soft-deleted.
+
+## END OF ADDENDUM S4-DBA-02
