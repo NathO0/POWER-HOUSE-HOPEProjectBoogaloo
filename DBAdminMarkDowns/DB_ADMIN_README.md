@@ -2697,3 +2697,234 @@ A backup holds **password hashes, personal data and salaries**. Do not commit it
 - Never edit a migration after it is merged. Fix a mistake with a new one.
 
 ## END OF ADDENDUM S3-DBA-06
+
+
+---
+
+## ADDENDUM S4-DBA-01: Sales totals and line amounts
+
+**Task:** Query: sales totals and line amounts (`S4-DBA-01`).
+**Migration file:** `supabase/migrations/20261112000100_sales_totals_and_line_amounts.sql`
+**For:** the **DB Admin** (apply, verify, and lock down), **Developers** (building Sales list, Sale Details, Payments, and Reports in `S4-DEV-01`–`S4-DEV-07`), and **Testers** (verifying line amounts, historical prices, and totals in `S4-TST-01`–`S4-TST-05`).
+
+
+
+---
+
+### Before you start
+
+* Sprints 1–3 DB Admin migrations must be applied—specifically `20261031000100_hope_base_tables.sql`, `20261031000300_hope_audit_soft_delete.sql`, `20261031000400_hope_lock_down_public_api.sql`, `20261104000100_customer_product_indexes.sql`, and `20261104000200_price_as_of.sql`.
+* Check migration status:
+```bash
+python db/migrate.py status
+
+```
+
+
+`20261112000100_sales_totals_and_line_amounts.sql` must show as `applied`. If it shows `PENDING`, run `python db/migrate.py`.
+
+---
+
+### What it adds
+
+Because `salesdetail` only stores `(transno, prodcode, quantity)` and product prices change over time in `pricehist`, this migration adds database-level views and a helper function so every screen and report calculates prices and totals identically:
+
+| Object | Type | What it does |
+| --- | --- | --- |
+| `salesdetail_amounts` | View | Active line items (`salesdetail` + `sales` + `product`) with historical `unitprice` resolved via `price_as_of(prodcode, salesdate)` and computed `line_amount` (`numeric(12,2)`). |
+| `sales_totals` | View | Active sales headers joined with `customer` and `employee`, plus aggregated `line_count`, `total_quantity`, and `total_amount` (`numeric(12,2)`). |
+| `sales_total_amount(transno)` | Function | Returns the active `total_amount` (`numeric(12,2)`) for a single transaction number (`0.00` if it has no active lines). |
+
+### The calculation rules
+
+| Situation | Result |
+| --- | --- |
+| Unit price on a line item | Resolved using `price_as_of(sd.prodcode, s.salesdate)` — **never** today's current price. |
+| Line amount formula | `ROUND(COALESCE(sd.quantity, 0) * COALESCE(unitprice, 0), 2)::numeric(12,2)` |
+| Line item is soft-deleted (`salesdetail.is_deleted = true`) | Excluded from `salesdetail_amounts`, `line_count`, `total_quantity`, and `total_amount`. |
+| Sale header is soft-deleted (`sales.is_deleted = true`) | Excluded from both `salesdetail_amounts` and `sales_totals`. |
+| Active sale header has 0 active line items | Still appears in `sales_totals` with `line_count = 0`, `total_quantity = 0.00`, and `total_amount = 0.00`. |
+| Product has no price on or before `salesdate` | `unitprice` is `NULL` in `salesdetail_amounts` and contributes `0.00` to `line_amount` / `total_amount`. |
+
+---
+
+### 1. For the DB Admin: Apply, check, and verify
+
+#### Step 1: Apply the migration
+
+```bash
+python db/migrate.py
+
+```
+
+#### Step 2: Check objects and API lockdown (SQL Editor, read-only)
+
+```sql
+-- 1. Confirm both views and the helper function exist
+select table_name from information_schema.views
+where table_schema = 'public' and table_name in ('salesdetail_amounts', 'sales_totals');       -- 2 rows
+
+select routine_name from information_schema.routines
+where routine_schema = 'public' and routine_name = 'sales_total_amount';                      -- 1 row
+
+-- 2. Confirm PostgREST public roles (anon, authenticated) have zero privileges
+select grantee, table_name, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'public'
+  and table_name in ('salesdetail_amounts', 'sales_totals')
+  and grantee in ('anon', 'authenticated');                                                   -- 0 rows
+
+```
+
+#### Step 3: Verify against sample data (read-only)
+
+Both totals below come from the HOPE sample dataset:
+
+```sql
+-- Single transaction check (TR000001 -> 3284.70)
+select transno, salesdate, custno, custname, salesperson_name, line_count, total_amount,
+       public.sales_total_amount(transno) as fn_check
+from public.sales_totals
+where transno = 'TR000001';
+
+-- Grand total across all active sample sales (expected: 688935.47)
+select round(sum(total_amount), 2) as grand_total
+from public.sales_totals;
+
+```
+
+#### Step 4: Edge-case test (rolls back automatically, nothing saved)
+
+Run as a single block in the SQL Editor to prove historical price resolution, soft-deleted line exclusion, and zero-line header handling:
+
+```sql
+do $$
+declare
+    v_cust     text;
+    v_emp      text;
+    v_before   numeric;
+    v_after    numeric;
+    v_deleted  numeric;
+    v_lines    int;
+begin
+    select custno into v_cust from customer where not is_deleted order by custno limit 1;
+    select empno  into v_emp  from employee where not is_deleted order by empno  limit 1;
+
+    -- Throwaway product with two price effective dates
+    insert into product (prodcode, description, unit) values ('ZS0001', 'Sales Total Test', 'pc');
+    insert into pricehist (effdate, prodcode, unitprice) values
+        ('2026-01-01', 'ZS0001', 100.00),
+        ('2026-06-01', 'ZS0001', 150.00);
+
+    -- Sale 1: dated before the June price increase (qty 2 @ 100.00 = 200.00)
+    insert into sales (transno, salesdate, custno, empno) values ('ZT000001', '2026-03-15', v_cust, v_emp);
+    insert into salesdetail (transno, prodcode, quantity) values ('ZT000001', 'ZS0001', 2);
+    select total_amount into v_before from public.sales_totals where transno = 'ZT000001';
+
+    -- Sale 2: dated after the June price increase (qty 2 @ 150.00 = 300.00)
+    insert into sales (transno, salesdate, custno, empno) values ('ZT000002', '2026-07-01', v_cust, v_emp);
+    insert into salesdetail (transno, prodcode, quantity) values ('ZT000002', 'ZS0001', 2);
+    select total_amount into v_after from public.sales_totals where transno = 'ZT000002';
+
+    -- Soft-delete the line item on Sale 2 -> total_amount must drop to 0.00 and line_count to 0
+    update salesdetail set is_deleted = true where transno = 'ZT000002' and prodcode = 'ZS0001';
+    select total_amount, line_count into v_deleted, v_lines from public.sales_totals where transno = 'ZT000002';
+
+    raise exception 'TEST RESULT (rolled back, nothing saved): march_total=% | july_total=% | after_line_delete_total=% (lines=%)',
+        v_before, v_after, v_deleted, v_lines;
+end;
+$$;
+
+```
+
+**Expected message:** `march_total=200.00 | july_total=300.00 | after_line_delete_total=0.00 (lines=0)`. (The SQL Editor displays `raise exception` as an error—this is intentional so the transaction rolls back cleanly.)
+
+---
+
+### 2. For Developers: How to use these views in Python/Flask
+
+Always query `sales_totals` and `salesdetail_amounts` through the server's `DATABASE_URL` connection (`app/db.py`). Do **not** recalculate `quantity * unitprice` in Python or Jinja templates, or rounding and price-as-of logic may drift across screens.
+
+#### A. Sales list screen (`S4-DEV-01`)
+
+```python
+# Active sales list with search (User role, or Active tab for Admin/Superadmin)
+sql = """
+    SELECT transno, salesdate, custno, custname, payterm,
+           empno, salesperson_name, line_count, total_quantity, total_amount
+      FROM public.sales_totals
+     WHERE (%s = '' OR transno ILIKE %s OR custname ILIKE %s OR salesperson_name ILIKE %s)
+     ORDER BY salesdate DESC, transno DESC
+"""
+
+```
+
+* **Admin / Superadmin "Inactive" or "All" tabs (`S4-DEV-07`):** Because `sales_totals` filters `WHERE NOT s.is_deleted`, query the base `sales` table joined to `customer` and `employee` when displaying soft-deleted sales headers on the Inactive/All tabs.
+
+#### B. Sale Details screen (`S4-DEV-02`)
+
+```python
+# Line items for a single transaction
+sql = """
+    SELECT transno, prodcode, product_description, unit,
+           quantity, unitprice, line_amount
+      FROM public.salesdetail_amounts
+     WHERE transno = %s
+     ORDER BY prodcode
+"""
+
+```
+
+* **Auto-filling unit price on Add/Edit line item:** When a user selects a product on the Sale Detail modal, fetch its price as of the header's `salesdate`:
+```python
+sql = "SELECT public.price_as_of(%s, %s) AS unitprice"
+
+```
+
+
+If `unitprice` is `None`, show a dash (`—`) and block saving the line item until a valid price exists on or before `salesdate`.
+
+#### C. Payments & Reports (`S4-DEV-03`, `S4-DEV-05`, `S4-DEV-06`)
+
+* **Remaining balance (`S4-DBA-02` / `S4-DEV-06`):** Compare `sales_totals.total_amount` against `COALESCE(SUM(payment.amount), 0)` where `NOT payment.is_deleted`.
+* **Top Customers / Top Products / Top Sales (`S4-DEV-05`):** Aggregate directly from `sales_totals` and `salesdetail_amounts` filtered by `salesdate BETWEEN %s AND %s`.
+
+#### Rules for Developers
+
+* **Never store `unitprice` in `salesdetail`:** The table intentionally has no `unitprice` column. Always let `price_as_of(prodcode, salesdate)` and `salesdetail_amounts` compute it.
+* **Wrap all writes in `withUser(...)`:** Every `INSERT` or `UPDATE` on `sales` or `salesdetail` must set `app.username` in the transaction so `stamp` and `audit_log` record the logged-in user (`S1-DBA-06`).
+* **Enforce permissions server-side:** Check `sales.detailView`, `sales.detailAdd`, `sales.detailEdit`, `sales.detailDelete`, and `sales.delete` in Flask routes—not just by hiding buttons in templates.
+
+---
+
+### 3. For Testers: Verification & Acceptance Checklist
+
+Use this checklist when executing **S4-TST-01** (*sales transaction and price-as-of-date*) and **S4-TST-02** (*payment and balance tests*):
+
+| Test Case | Steps to Execute | Expected Result |
+| --- | --- | --- |
+| **TC-01: Header total matches sum of lines** | Open an existing sale (e.g., `TR000001`) and compare the header total on the Sales list against the sum of all line amounts in Sale Details. | `TR000001` shows `total_amount = 3,284.70`, matching the exact sum of its line items. |
+| **TC-02: Historical price lock-in** | Create or view a sale dated **before** a product's latest price change (e.g., using `DM0001`, which is `13.75` before `2027-01-01` and `14.50` on/after `2027-01-01`). | The line item uses the price effective on `salesdate` (`13.75`), **not** a future or newer price. |
+| **TC-03: Changing sale date updates price lookup** | Edit a sale header's `salesdate` across a product's price effective boundary and reload Sale Details. | `unitprice` and `line_amount` update to match `price_as_of(prodcode, new_salesdate)`. |
+| **TC-04: Soft-deleting a line item** | Soft-delete one line item (`salesdetail.is_deleted = true`) on a multi-line sale. | The deleted line disappears from active details; `line_count` decreases by 1 and `total_amount` decreases by that line's `line_amount`. |
+| **TC-05: Empty sale header (0 lines)** | Create a new sale header with no line items yet (or soft-delete all of its lines). | The sale still appears in the active Sales list with `line_count = 0` and `total_amount = 0.00`. |
+| **TC-06: Soft-deleted sale header** | Soft-delete an active sale header (after deleting its child lines/payments per `S4-DBA-05`). | The sale disappears from the User role's active list (`sales_totals`), and appears only on the Admin/Superadmin Inactive/All tabs. |
+| **TC-07: Product with no price on sale date** | Attempt to add a product with no `pricehist` row on or before `salesdate` (e.g., `DM0006`). | Unit price displays as `—` (`NULL`) and does not crash the page with a `NoneType` multiplication error. |
+
+---
+
+### Common errors (S4-DBA-01)
+
+| Error says | Cause |
+| --- | --- |
+| `function price_as_of(character varying, date) does not exist` | `S2-DBA-02` (`20261104000200_price_as_of.sql`) is not applied yet. Run `python db/migrate.py`. |
+| `permission denied for view sales_totals` (or `salesdetail_amounts`) | The request came through Supabase's public PostgREST API (`anon`/`authenticated`). Query via the Flask server's `DATABASE_URL` pool instead. |
+| `line_amount` shows `0.00` for a newly added product | That product has no active `pricehist` row with `effdate <= salesdate`. Add an effective price in Product Price History first. |
+| Header `total_amount` does not change after deleting a line | The app deleted from a local cached variable instead of re-querying `sales_totals`, or `salesdetail.is_deleted` was not set to `true`. |
+
+### Rules (S4-DBA-01)
+
+* **Never edit a merged migration.** Fix any future view or rounding adjustments with a new timestamped migration file.
+* **Keep calculations in the database.** `salesdetail_amounts` and `sales_totals` are the single source of truth for line amounts and transaction totals across the Sales, Payments, and Reports modules.
+
+## END OF ADDENDUM S4-DBA-01
