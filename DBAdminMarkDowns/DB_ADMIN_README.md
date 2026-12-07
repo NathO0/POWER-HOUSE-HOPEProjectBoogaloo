@@ -3459,3 +3459,250 @@ Use this checklist when testing the Audit Log Viewer (`S4-DEV-08` / `S4-TST-04` 
 - **Never attach `trg_audit_log` to `app_user` or `password_reset_token` without stripping `password_hash` and `token_hash`** from `to_jsonb(OLD)` / `to_jsonb(NEW)`.
 
 ## END OF ADDENDUM S4-DBA-04
+
+
+---
+
+## ADDENDUM S4-DBA-05: Verify delete rules for sales with details or payments
+
+**Task:** Verify delete rules for sales with details or payments (`S4-DBA-05`).
+**Migration file:** `supabase/migrations/20261116000100_sales_delete_check_detail.sql`
+**For:** the **DB Admin** (apply and run verification suite), **Developers** (building Sales soft delete and restore in `S4-DEV-07`), and **Testers** (testing delete guards and restore flows in `S4-TST-01`, `S4-TST-02`, and `S4-TST-05`).
+
+---
+
+### Before you start
+
+- `S1-DBA-02`, `S2-DBA-04`, `S3-DBA-04`, and `S4-DBA-02` (`payment_transno_ix`) must be applied.
+- Check migration status:
+  ```bash
+  python db/migrate.py status
+  ```
+  `20261116000100_sales_delete_check_detail.sql` must show as `applied`. If it shows `PENDING`, run `python db/migrate.py`.
+
+---
+
+### The rules
+
+A sale header, sale line, or payment is "deleted" by setting `is_deleted = true`. Hard deletes (`DELETE` and `TRUNCATE`) are blocked on all three tables (`sales`, `salesdetail`, `payment`):
+
+| Table | Refused while it has active | Allowed when |
+|---|---|---|
+| `sales` | `salesdetail` rows **or** `payment` rows | It has 0 active sale lines and 0 active payments (either never added, or all soft-deleted first). |
+| `salesdetail` | *(leaf child table)* | Always allowed to soft-delete (provided the user has `sales.detailDelete`). |
+| `payment` | *(leaf child table)* | Always allowed to soft-delete (subject to app-level payment rights). |
+
+Restoring (`is_deleted = false`) is never blocked by the trigger.
+
+### What this task changes
+
+In `S2-DBA-04` and `S3-DBA-04`, `trg_check_children()` was upgraded to return error code `23503`, constraint `has_active_children`, and a human-readable `DETAIL` string for `customer`, `product`, `employee`, `department`, and `job`—but the `WHEN 'sales'` branch had been left with an empty `DETAIL`. This migration populates `DETAIL` for `sales`:
+
+```text
+Cannot delete sales row: 3 active related record(s) still exist.
+DETAIL: 2 active sale line(s) and 1 active payment(s) still exist for this sale.
+```
+
+---
+
+### 1. For the DB Admin: Apply, check, and verify
+
+#### Step 1: Apply the migration
+```bash
+python db/migrate.py
+```
+
+#### Step 2: Check foreign keys and triggers on `sales`, `salesdetail`, and `payment` (read-only)
+```sql
+-- 1. Confirm every table with a foreign key pointing to sales is checked by trg_check_children()
+select conrelid::regclass as child_table, conname as foreign_key, confrelid::regclass as parent_table
+from pg_constraint
+where contype = 'f' and confrelid = 'sales'::regclass
+order by child_table::text;                                                                       -- 2 rows: payment, salesdetail
+
+-- 2. Confirm all triggers on sales, salesdetail, and payment are active
+select event_object_table as table_name, trigger_name, event_manipulation, action_timing
+from information_schema.triggers
+where event_object_schema = 'public'
+  and event_object_table in ('sales', 'salesdetail', 'payment')
+order by event_object_table, trigger_name;                                                        -- 13 rows total
+```
+
+#### Step 3: Run the 9-case verification block (rolls back automatically, nothing saved)
+Run as a single block in the SQL Editor to test every delete, cascade-order, restore, and hard-delete scenario:
+```sql
+do $$
+declare
+    result  text := '';
+    v_c     text;
+    v_d     text;
+    v_cust  text;
+    v_emp   text;
+    v_prod  text;
+begin
+    select custno   into v_cust from customer where not is_deleted order by custno   limit 1;
+    select empno    into v_emp  from employee where not is_deleted order by empno    limit 1;
+    select prodcode into v_prod from product  where not is_deleted order by prodcode limit 1;
+
+    -- Setup throwaway sale ZS900001 with 1 line item and 1 payment
+    insert into sales (transno, salesdate, custno, empno) values ('ZS900001', current_date, v_cust, v_emp);
+    insert into salesdetail (transno, prodcode, quantity) values ('ZS900001', v_prod, 1);
+    insert into payment (orno, paydate, amount, transno) values ('OR990001', current_date, 10.00, 'ZS900001');
+
+    -- 1. Sale with BOTH active line item and active payment -> refused
+    begin
+        update sales set is_deleted = true where transno = 'ZS900001';
+        result := result || E'\n1  sale with line + payment: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n1  sale with line + payment: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 2. Soft-delete the line item only; active payment still blocks -> refused
+    update salesdetail set is_deleted = true where transno = 'ZS900001' and prodcode = v_prod;
+    begin
+        update sales set is_deleted = true where transno = 'ZS900001';
+        result := result || E'\n2  sale with payment only: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n2  sale with payment only: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 3. Soft-delete the payment too; now 0 active children -> allowed
+    update payment set is_deleted = true where orno = 'OR990001';
+    begin
+        update sales set is_deleted = true where transno = 'ZS900001';
+        result := result || E'\n3  sale after all lines & payments deleted: deleted (ok)';
+    exception when others then
+        result := result || E'\n3  sale after all lines & payments deleted: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 4. Restore the deleted sale -> allowed
+    begin
+        update sales set is_deleted = false where transno = 'ZS900001';
+        result := result || E'\n4  restore deleted sale: restored (ok)';
+    exception when others then
+        result := result || E'\n4  restore deleted sale: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 5. Sale with active line item only (no payments) -> refused
+    update salesdetail set is_deleted = false where transno = 'ZS900001' and prodcode = v_prod;
+    begin
+        update sales set is_deleted = true where transno = 'ZS900001';
+        result := result || E'\n5  sale with line only: DELETED (wrong)';
+    exception when foreign_key_violation then
+        get stacked diagnostics v_c = constraint_name, v_d = pg_exception_detail;
+        result := result || E'\n5  sale with line only: refused [' || v_c || '] ' || v_d;
+    end;
+
+    -- 6. Brand-new empty sale (never had lines or payments) -> allowed
+    insert into sales (transno, salesdate, custno, empno) values ('ZS900002', current_date, v_cust, v_emp);
+    begin
+        update sales set is_deleted = true where transno = 'ZS900002';
+        result := result || E'\n6  empty sale with no children: deleted (ok)';
+    exception when others then
+        result := result || E'\n6  empty sale with no children: refused (wrong) [' || SQLSTATE || '] ' || SQLERRM;
+    end;
+
+    -- 7, 8, 9. Hard DELETE refused on sales, salesdetail, and payment
+    begin
+        delete from sales where transno = 'ZS900002';
+        result := result || E'\n7  hard delete sales: ALLOWED (wrong)';
+    exception when others then
+        result := result || E'\n7  hard delete sales: refused [' || SQLSTATE || ']';
+    end;
+
+    begin
+        delete from salesdetail where transno = 'ZS900001';
+        result := result || E'\n8  hard delete salesdetail: ALLOWED (wrong)';
+    exception when others then
+        result := result || E'\n8  hard delete salesdetail: refused [' || SQLSTATE || ']';
+    end;
+
+    begin
+        delete from payment where orno = 'OR990001';
+        result := result || E'\n9  hard delete payment: ALLOWED (wrong)';
+    exception when others then
+        result := result || E'\n9  hard delete payment: refused [' || SQLSTATE || ']';
+    end;
+
+    raise exception E'TEST RESULT (rolled back, nothing saved):%', result;
+end;
+$$;
+```
+
+**Expected** (the SQL Editor shows it as an error, which is intended):
+
+| Line | Expected |
+|---|---|
+| 1 | `refused [has_active_children] 1 active sale line(s) and 1 active payment(s) still exist for this sale.` |
+| 2 | `refused [has_active_children] 0 active sale line(s) and 1 active payment(s) still exist for this sale.` |
+| 3 | `deleted (ok)` |
+| 4 | `restored (ok)` |
+| 5 | `refused [has_active_children] 1 active sale line(s) and 0 active payment(s) still exist for this sale.` |
+| 6 | `deleted (ok)` |
+| 7–9 | `refused [P0001]` |
+
+---
+
+### 2. For Developers: Handling Sale Delete & Restore in Python/Flask (`S4-DEV-07`)
+
+#### A. Catching `has_active_children` when deleting a sale
+Match the exact `23503` + `has_active_children` handling used for Customers (`S2-DBA-04`) and Employees (`S3-DBA-04`):
+
+```python
+import psycopg2
+
+try:
+    with with_user(conn, current_user_email) as cur:
+        cur.execute(
+            "UPDATE public.sales SET is_deleted = TRUE WHERE transno = %s",
+            (transno,),
+        )
+except psycopg2.Error as e:
+    if e.pgcode == "23503" and e.diag.constraint_name == "has_active_children":
+        return jsonify({
+            "ok": False,
+            "message": "This sale cannot be deleted yet.",
+            "detail": e.diag.message_detail,
+        }), 409
+    raise
+```
+
+#### B. Important UI & Workflow Rules for `S4-DEV-07`
+- **No silent cascade:** Soft-deleting a sale header does **not** automatically soft-delete its `salesdetail` lines or `payment` rows. Users must soft-delete active line items and payments first before the sale header can be soft-deleted.
+- **Restoring a sale header does NOT automatically restore its old lines or payments:** When an Admin/Superadmin restores a soft-deleted sale (`SET is_deleted = FALSE`), remind them (or show in the UI) that previously soft-deleted line items or payments remain soft-deleted unless restored individually.
+- **Permission checks:** Enforce `sales.delete` on the server for soft-deleting/restoring headers, and `sales.detailDelete` for soft-deleting/restoring line items.
+- **Stamp & Audit trail:** Because `sales_biu_stamp` and `sales_aiu_audit` fire on `UPDATE`, setting `is_deleted = TRUE` automatically sets `stamp = 'DELETE <user> <manila_time>'` and logs `action = 'DELETE'` in `audit_log`; setting `is_deleted = FALSE` sets `stamp = 'RESTORE <user> <manila_time>'` and logs `action = 'RESTORE'`.
+
+---
+
+### 3. For Testers: Verification & Acceptance Checklist
+
+Use this checklist when testing Sales soft delete and restore (`S4-DEV-07` / `S4-TST-01` / `S4-TST-02` / `S4-TST-05`):
+
+| Test Case | Steps to Execute | Expected Result |
+|---|---|---|
+| **TC-01: Delete blocked by active line items** | Attempt to delete a sale that has 1+ active line items and 0 payments. | Delete is refused (`409 Conflict`) with message showing `N active sale line(s) and 0 active payment(s) still exist for this sale.` |
+| **TC-02: Delete blocked by active payments** | Delete all line items on a sale that still has an active payment, then attempt to delete the sale header. | Delete is refused (`409 Conflict`) with message showing `0 active sale line(s) and N active payment(s) still exist for this sale.` |
+| **TC-03: Delete succeeds once children are deleted** | Soft-delete all active line items and payments on a sale, then click Delete on the sale header. | Sale is soft-deleted (`is_deleted = true`), stamp reads `DELETE <user> <timestamp>`, and it moves to the Inactive tab. |
+| **TC-04: Delete empty draft sale** | Create a new sale header with 0 line items and 0 payments, then delete it immediately. | Delete succeeds immediately without error. |
+| **TC-05: Restore deleted sale** | On the Admin/Superadmin Inactive tab, click Restore on a soft-deleted sale. | Sale returns to the Active list (`sales_totals`), stamp reads `RESTORE <user> <timestamp>`, and `audit_log` records a `RESTORE` entry. |
+| **TC-06: Permission enforcement** | Log in as a `user` without `sales.delete` (or without `sales.detailDelete`) and attempt to delete a sale or line item. | Delete buttons are hidden and direct POST/DELETE requests return `403 Forbidden`. |
+
+---
+
+### Common errors (S4-DBA-05)
+
+| Error says | Cause |
+|---|---|
+| `Cannot delete sales row: N active related record(s) still exist.` with empty `DETAIL` | `20261116000100_sales_delete_check_detail.sql` has not been applied yet. Run `python db/migrate.py`. |
+| `Hard delete/truncate not allowed on sales.` (code `P0001`) | Code executed `DELETE FROM sales ...` instead of `UPDATE sales SET is_deleted = true ...`. |
+| `duplicate key value violates unique constraint "salesdetail_pkey"` when re-adding a deleted product to a sale | Soft-deleted line items still hold `(transno, prodcode)`. Update `is_deleted = false` (restore) and update `quantity` instead of inserting a duplicate key. |
+
+### Rules (S4-DBA-05)
+
+- **Never edit a merged migration.** Fix any future trigger changes with a new timestamped migration.
+- **Always surface `e.diag.message_detail` in the UI** so users know whether line items, payments, or both must be removed first.
+
+## END OF ADDENDUM S4-DBA-05
