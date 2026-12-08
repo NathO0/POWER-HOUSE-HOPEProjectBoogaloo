@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}Job history | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'hr' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <p class="section-label">Human Resources</p>
+      {% include "partials/_hr_nav.html" %}
+
+      {% if employee %}
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('hr.job_history_list') }}">Job history</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ employee.empno }}</span>
+      </nav>
+      {% endif %}
+
+      {% set full_name = (employee.lastname or '') ~ (', ' ~ employee.firstname if employee and employee.firstname else '') if employee else '' %}
+      <div class="list-head">
+        <h1>{% if employee %}Job history of {{ full_name }}{% else %}Job history{% endif %}</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addJobHistoryButton">Add Job Record</button>{% endif %}
+      </div>
+
+      {% if employee %}
+      <div class="record-card{% if employee.is_deleted %} is-deleted{% endif %}" data-empno="{{ employee.empno }}">
+        <div><span class="card-label">Employee</span>{{ full_name }} · {{ employee.empno }}</div>
+        <div><span class="card-label">Job today</span>{% if employee.jobdesc %}{{ employee.jobdesc }}{% if employee.deptname %} · {{ employee.deptname }}{% endif %}{% else %}—{% endif %}</div>
+        <div><span class="card-label">Hired</span><span class="date-text">{{ employee.hiredate.isoformat() if employee.hiredate else '—' }}</span></div>
+        {% if employee.sepdate %}<div><span class="card-label">{{ 'Left' if employee.has_left else 'Leaves' }}</span><span class="date-text">{{ employee.sepdate.isoformat() }}</span></div>{% endif %}
+        {% if employee.is_deleted %}<div><span class="chip chip-off">Deleted employee</span></div>{% endif %}
+      </div>
+      {% endif %}
+
+      <p class="lead">A job record applies from its effective date until the employee's next one. For a promotion or a transfer, add a new record; a date still to come schedules the change.{% if see_deleted %} Deleted records stay on the Inactive tab{% if can_restore %}, where they can be restored{% endif %}.{% endif %}</p>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      {% if not employee %}
+      <form class="list-toolbar" method="get" action="{{ url_for('hr.job_history_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search by employee number or name" aria-label="Search job history" maxlength="100">
+        {% if sort != 'employee' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if q %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+      {% endif %}
+
+      {% if see_deleted %}{% set tabs_label = 'Job record status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if q %}No job records match your search.{% elif data.status == 'inactive' %}There are no deleted job records.{% elif employee %}This employee has no job record yet.{% else %}There are no job records yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} job record{{ 's' if data.total != 1 }}
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
+              {% macro aria_sort(key) %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
+              {% if not employee %}<th scope="col"{{ aria_sort('employee') }}>{{ sort_header('employee', 'Employee') }}</th>{% endif %}
+              <th scope="col"{{ aria_sort('effdate') }}>{{ sort_header('effdate', 'Effective date') }}</th>
+              <th scope="col">Job / Department</th>
+              <th scope="col" class="num"{{ aria_sort('salary') }}>{{ sort_header('salary', 'Salary') }}</th>
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for h in data.rows %}
+            {% set key = h.empno ~ '/' ~ h.jobcode ~ '/' ~ h.effdate.isoformat() %}
+            {% set name = (h.lastname or '') ~ (', ' ~ h.firstname if h.firstname else '') %}
+            <tr data-record="{{ key }}" data-phase="{{ h.phase or 'deleted' }}" data-salary="{{ h.salary }}"{% if see_deleted %} data-deleted="{{ 'yes' if h.is_deleted else 'no' }}"{% endif %}{% if h.is_deleted %} class="row-inactive"{% endif %}>
+              {% if not employee %}
+              <td class="text-col"><a href="{{ url_for('hr.job_history_list', employee=h.empno) }}">{{ name or h.empno }}</a><span class="sub-line">{{ h.empno }}</span></td>
+              {% endif %}
+              <td class="date-cell">
+                {{- h.effdate.isoformat() -}}
+                <span class="sub-line">
+                  {%- if h.phase == 'current' %}<span class="chip chip-on">Current</span>
+                  {%- elif h.phase == 'last' %}<span class="chip chip-past">Last job</span>
+                  {%- elif h.phase == 'scheduled' %}<span class="chip chip-soon">Scheduled</span>
+                  {%- elif h.phase == 'earlier' %}<span class="chip chip-past">Earlier</span>{% endif -%}
+                </span>
+              </td>
+              <td class="text-col">
+                <span title="{{ h.jobcode }}">{{ h.jobdesc or h.jobcode }}</span>
+                {%- if h.deptcode %}<span class="sub-line" title="{{ h.deptcode }}">{{ h.deptname or h.deptcode }}</span>{% endif -%}
+              </td>
+              <td class="num">{{ salary_text(h.salary) }}</td>
+              {% if see_deleted %}{% with row = h %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+              {% if can_edit or can_delete or can_restore %}
+              <td class="row-actions actions-col">
+                {% set label = (name or h.empno) ~ ', ' ~ (h.jobdesc or h.jobcode) ~ ' from ' ~ h.effdate.isoformat() %}
+                {% if h.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ key }}" data-label="{{ label }}">Restore</button>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ key }}" aria-label="Edit {{ label }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ key }}" data-label="{{ label }}" aria-label="Delete {{ label }}">Delete</button>{% endif %}
+                {% endif %}
+              </td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "partials/_pager.html" %}
+      {% endif %}
+    </main>
+  </div>
+</div>
+
+{% macro job_fields(prefix) %}
+      <div class="field">
+        <label for="{{ prefix }}Jobcode">Job</label>
+        <select id="{{ prefix }}Jobcode" name="jobcode" required>
+          <option value="">Choose the job</option>
+          {% for j in choices.jobs %}<option value="{{ j.code }}">{{ j.name }} ({{ j.code }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="jobcode" hidden></p>
+      </div>
+      <div class="field">
+        <label for="{{ prefix }}Deptcode">Department</label>
+        <select id="{{ prefix }}Deptcode" name="deptcode" required>
+          <option value="">Choose the department</option>
+          {% for d in choices.depts %}<option value="{{ d.code }}">{{ d.name }} ({{ d.code }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="deptcode" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="{{ prefix }}Effdate">Effective date</label>
+          <input type="date" id="{{ prefix }}Effdate" name="effdate" min="1900-01-01" max="{{ choices.date_max }}" required>
+          <p class="field-error" data-error-for="effdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="{{ prefix }}Salary">Salary</label>
+          <input type="text" id="{{ prefix }}Salary" name="salary" inputmode="decimal" autocomplete="off" placeholder="0.00" maxlength="14" required>
+          <p class="field-error" data-error-for="salary" hidden></p>
+        </div>
+      </div>
+{% endmacro %}
+
+{% if can_add %}
+<div class="overlay" id="addJobHistoryModal" data-today="{{ choices.today }}">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addJobHistoryTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addJobHistoryTitle">Add Job Record</h2>
+    <p class="sub">For a promotion or a transfer. It applies from the effective date until the employee's next record, and a date still to come schedules the change.</p>
+    <form>
+      <div class="field">
+        <label for="addJhEmployee">Employee</label>
+        {% if employee %}
+        <input type="text" id="addJhEmployee" value="{{ full_name }} · {{ employee.empno }}" disabled>
+        <input type="hidden" name="empno" value="{{ employee.empno }}" data-jobcode="{{ employee.jobcode or '' }}" data-deptcode="{{ employee.deptcode or '' }}">
+        {% else %}
+        <select id="addJhEmployee" name="empno" required>
+          <option value="">Choose the employee</option>
+          {% for person in choices.people %}<option value="{{ person.code }}" data-jobcode="{{ person.jobcode }}" data-deptcode="{{ person.deptcode }}">{{ person.name }} · {{ person.code }}{% if person.left %} (left){% endif %}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <p class="field-error" data-error-for="empno" hidden></p>
+      </div>
+{{ job_fields('addJh') }}
+      <button type="submit" class="btn btn-solid btn-full">Add Job Record</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editJobHistoryModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editJobHistoryTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editJobHistoryTitle">Edit Job Record</h2>
+    <p class="sub">For fixing a mistake. For a promotion or a transfer, add a new record instead, so the history keeps the old job.</p>
+    <form>
+      <div class="field">
+        <label for="editJhEmployee">Employee</label>
+        <input type="text" id="editJhEmployee" disabled>
+      </div>
+{{ job_fields('editJh') }}
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmJobHistory' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/jobhistory.js') }}"></script>
+{% endif %}
+{% endblock %}

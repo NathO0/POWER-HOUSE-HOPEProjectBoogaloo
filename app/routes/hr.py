@@ -1,13 +1,13 @@
 """Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02), the
-employee list (S3-DEV-03), the employee form (S3-DEV-04), and employee delete, restore
-and separation date (S3-DEV-05)."""
+employee list (S3-DEV-03), the employee form (S3-DEV-04), employee delete, restore and
+separation date (S3-DEV-05), and job history (S3-DEV-06)."""
 import datetime
 
 import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 from app.audit import audit_name
-from app import employees, jobs
+from app import employees, jobhistory, jobs
 from app.departments import (
     DEFAULT_SORT,
     DELETE_RIGHT_NAME,
@@ -39,10 +39,18 @@ hr_bp = Blueprint("hr", __name__)
 # The HR sub-menu: (endpoint, label). Add each HR screen here when it is built.
 # Employees come first: the HR tile opens that list (MODULE_SCREENS in app/navigation.py).
 HR_SCREENS = [
-    ("hr.employee_list", "Employees"),
-    ("hr.department_list", "Departments"),
-    ("hr.job_list", "Jobs"),
+    ("hr.employee_list", "Employees", None),
+    ("hr.department_list", "Departments", None),
+    ("hr.job_list", "Jobs", None),
+    # Job history holds salaries, so it is listed only for View Job History (S3-DEV-06)
+    ("hr.job_history_list", "Job history", jobhistory.RIGHTS["view"]),
 ]
+
+
+def screens_for(granted):
+    """The sub-menu entries this person may open: (endpoint, label). A third value in
+    HR_SCREENS is a right the screen needs on top of any HR right."""
+    return [(endpoint, label) for endpoint, label, right in HR_SCREENS if right is None or right in granted]
 
 NOT_FOUND_MESSAGE = "Department not found."
 FIX_FIELDS = "Please fix the highlighted fields."
@@ -94,7 +102,7 @@ def department_list():
     return render_template(
         "departments.html",
         nav=build_nav(user, modules),
-        hr_screens=HR_SCREENS,
+        hr_screens=screens_for(granted),
         data=data,
         q=q,
         sort=sort,
@@ -255,7 +263,7 @@ def job_list():
     return render_template(
         "jobs.html",
         nav=build_nav(user, modules),
-        hr_screens=HR_SCREENS,
+        hr_screens=screens_for(granted),
         data=data,
         q=q,
         sort=sort,
@@ -435,7 +443,7 @@ def employee_list():
     return render_template(
         "employees.html",
         nav=build_nav(user, modules),
-        hr_screens=HR_SCREENS,
+        hr_screens=screens_for(granted),
         data=data,
         q=q,
         dept=dept,
@@ -458,6 +466,7 @@ def employee_list():
         # check the same rights again on every save.
         **flags,
         limits=form_limits(flags),
+        can_view_history=jobhistory.RIGHTS["view"] in granted,
     )
 
 
@@ -583,3 +592,230 @@ def api_delete_employee(empno):
 @right_required(employees.RIGHTS["delete"])
 def api_restore_employee(empno):
     return change_employee_deleted(empno, False)
+
+
+
+# ---- Job history (S3-DEV-06): promotions and transfers, with effective date and salary ----
+# The screen and every answer holding a salary need View Job History (hr.jhView).
+
+JH_NOT_FOUND = "Job record not found."
+SAME_DATE = "This employee already has a job record starting on that date."
+
+
+@hr_bp.get("/hr/job-history")
+@right_required(jobhistory.RIGHTS["view"])
+def job_history_list():
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "hr"), None)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]} if module else set()
+    status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
+
+    # ?employee=NUMBER shows one employee's history, newest first. Users cannot open a deleted employee's.
+    employee = None
+    code = request.args.get("employee", "").strip().upper()
+    if code:
+        if not employees.EMPNO_RE.fullmatch(code):
+            abort(404)
+        employee = jobhistory.employee_summary(code, with_deleted=see_deleted)
+        if employee is None:
+            abort(404)
+
+    q = "" if employee else request.args.get("q", "").strip()[:jobhistory.MAX_SEARCH]
+    default_sort = "effdate" if employee else jobhistory.DEFAULT_SORT
+    sort = request.args.get("sort", default_sort)
+    if sort not in jobhistory.SORT_COLUMNS:
+        sort = default_sort
+    # Dates read newest first unless asked otherwise; everything else A to Z
+    default_desc = sort == "effdate"
+    descending = {"desc": True, "asc": False}.get(request.args.get("dir"), default_desc)
+    page = request.args.get("page", 1, type=int)
+
+    data = jobhistory.job_history_page(q, employee["empno"] if employee else None, sort, descending, page,
+                                       status=status, with_status=see_deleted)
+
+    def link(**changes):
+        args = {
+            "employee": employee["empno"] if employee else None,
+            "q": q or None,
+            "status": data["status"] if data["status"] != default_status else None,
+            "sort": sort if sort != default_sort else None,
+            "dir": None if descending == default_desc else ("desc" if descending else "asc"),
+            "page": None,
+        }
+        args.update(changes)
+        return url_for("hr.job_history_list", **args)
+
+    def page_link(number):
+        return link(page=number if number > 1 else None)
+
+    def sort_link(key):
+        key_default_desc = key == "effdate"
+        flip = sort == key
+        want_desc = (not descending) if flip else key_default_desc
+        return link(sort=key if key != default_sort else None,
+                    dir=None if want_desc == key_default_desc else ("desc" if want_desc else "asc"), page=None)
+
+    def status_link(key):
+        return link(status=key if key != default_status else None, page=None)
+
+    # The buttons follow the rights (RIGHTS in app/jobhistory.py), and the routes below
+    # check the same rights again. A deleted employee's history is read-only.
+    active_employee = employee is None or not employee["is_deleted"]
+    flags = {name: allowed and active_employee for name, allowed in action_flags(granted, jobhistory.RIGHTS, see_deleted).items()}
+    choices = None
+    if flags["can_add"] or flags["can_edit"]:
+        people, jobs_offered, depts = jobhistory.form_choices()
+        day = today()
+        choices = {
+            "people": people if employee is None else [],
+            "jobs": jobs_offered,
+            "depts": depts,
+            "today": day.isoformat(),
+            "date_max": (day + datetime.timedelta(days=jobhistory.CHANGE_DAYS_AHEAD)).isoformat(),
+        }
+    return render_template(
+        "job_history.html",
+        nav=build_nav(user, modules),
+        hr_screens=screens_for(granted),
+        data=data,
+        employee=employee,
+        q=q,
+        sort=sort,
+        descending=descending,
+        default_status=default_status,
+        page_link=page_link,
+        sort_link=sort_link,
+        status_link=status_link,
+        clear_link=link(q=None, page=None),
+        see_deleted=see_deleted,
+        salary_text=jobhistory.salary_text,
+        choices=choices,
+        **flags,
+    )
+
+
+def job_history_problem(outcome, user):
+    """The JSON answer for a refused add or edit: (body, status)."""
+    result, detail = outcome["result"], outcome.get("detail")
+    field_errors = {
+        jobhistory.EMPLOYEE_NOT_FOUND: ("empno", "Employee not found."),
+        jobhistory.JOB_UNAVAILABLE: ("jobcode", f"Job {detail} is not available. Choose an active job."),
+        jobhistory.DEPT_UNAVAILABLE: ("deptcode", f"Department {detail} is not available. Choose an active department."),
+        jobhistory.BEFORE_HIRE: ("effdate", f"They were hired on {detail}, so the job can start on or after that date."),
+        jobhistory.AFTER_LEAVING: ("effdate", f"They left on {detail}, so a job change cannot start after that date."),
+        jobhistory.DATE_TAKEN: ("effdate", SAME_DATE),
+        jobhistory.DELETED_TWIN: ("effdate", "A deleted job record has this job and date. "
+                                  + restore_hint(user, jobhistory.RIGHTS["delete"], jobhistory.DELETE_RIGHT_NAME)),
+    }
+    if result == jobhistory.EMPLOYEE_DELETED:
+        return jsonify(ok=False, error="This employee is deleted. Restore the employee first."), 409
+    if result == jobhistory.NOT_FOUND:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    field, message = field_errors[result]
+    return jsonify(ok=False, error=message, errors={field: message}), 409 if result in (jobhistory.DATE_TAKEN, jobhistory.DELETED_TWIN) else 400
+
+
+@hr_bp.get("/api/job-history/<empno>/<jobcode>/<effdate>")
+@right_required(jobhistory.RIGHTS["view"])
+def api_get_job_history(empno, jobcode, effdate):
+    key = jobhistory.key_from_url(empno, jobcode, effdate)
+    if key is None:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    try:
+        record = jobhistory.get_job_history(*key)
+    except psycopg2.Error:
+        current_app.logger.exception("Loading a job record failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if record is None:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    return jsonify(ok=True, record=record)
+
+
+@hr_bp.post("/api/job-history")
+@right_required(jobhistory.RIGHTS["add"])
+def api_add_job_history():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+    user = current_user()
+    try:
+        values, errors = jobhistory.clean_job_history(data, creating=True, today=today())
+        if errors:
+            return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+        outcome = jobhistory.create_job_history(values, audit_name(user))
+    except psycopg2.Error:
+        current_app.logger.exception("Adding a job record failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if outcome["result"] != jobhistory.OK:
+        return job_history_problem(outcome, user)
+    return jsonify(ok=True, record=jobhistory.as_json(values["empno"], values)), 201
+
+
+@hr_bp.patch("/api/job-history/<empno>/<jobcode>/<effdate>")
+@right_required(jobhistory.RIGHTS["edit"])
+def api_edit_job_history(empno, jobcode, effdate):
+    key = jobhistory.key_from_url(empno, jobcode, effdate)
+    if key is None:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+    user = current_user()
+    try:
+        values, errors = jobhistory.clean_job_history(data, creating=False, today=today())
+        if errors:
+            return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+        outcome = jobhistory.update_job_history(*key, values, audit_name(user))
+    except psycopg2.Error:
+        current_app.logger.exception("Editing a job record failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if outcome["result"] != jobhistory.OK:
+        return job_history_problem(outcome, user)
+    return jsonify(ok=True, record=jobhistory.as_json(key[0], values))
+
+
+def change_job_history_deleted(empno, jobcode, effdate, deleted):
+    """Shared by Delete and Restore. The decorators on each route check who may do it.
+    A refused restore says why in "detail", which also tells the dialog that trying
+    again cannot work until something else changes."""
+    key = jobhistory.key_from_url(empno, jobcode, effdate)
+    if key is None:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    try:
+        outcome = jobhistory.set_job_history_deleted(*key, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting a job record failed" if deleted else "Restoring a job record failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    result, detail = outcome["result"], outcome.get("detail")
+    label = f"{key[0]} {key[1]} from {key[2]}"
+    if result == jobhistory.OK:
+        return jsonify(ok=True, key="/".join([key[0], key[1], key[2].isoformat()]), is_deleted=deleted)
+    if result == jobhistory.NOT_FOUND:
+        return jsonify(ok=False, error=JH_NOT_FOUND), 404
+    if result == jobhistory.ALREADY_DELETED:
+        return jsonify(ok=False, error=f"Job record {label} is already deleted."), 409
+    if result == jobhistory.ALREADY_ACTIVE:
+        return jsonify(ok=False, error=f"Job record {label} is already active."), 409
+    reasons = {
+        jobhistory.EMPLOYEE_DELETED: "The employee is deleted. Restore the employee first.",
+        jobhistory.JOB_UNAVAILABLE: f"Job {detail} is deleted. Restore the job first.",
+        jobhistory.DEPT_UNAVAILABLE: f"Department {detail} is deleted. Restore the department first.",
+        jobhistory.BEFORE_HIRE: f"The employee is now hired from {detail}, after this record's date.",
+        jobhistory.AFTER_LEAVING: f"The employee left on {detail}, before this record's date.",
+        jobhistory.DATE_TAKEN: SAME_DATE,
+    }
+    return jsonify(ok=False, error=f"Job record {label} cannot be restored.", detail=reasons[result]), 409
+
+
+@hr_bp.delete("/api/job-history/<empno>/<jobcode>/<effdate>")
+@right_required(jobhistory.RIGHTS["delete"])
+def api_delete_job_history(empno, jobcode, effdate):
+    return change_job_history_deleted(empno, jobcode, effdate, True)
+
+
+@hr_bp.post("/api/job-history/<empno>/<jobcode>/<effdate>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required(jobhistory.RIGHTS["delete"])
+def api_restore_job_history(empno, jobcode, effdate):
+    return change_job_history_deleted(empno, jobcode, effdate, False)

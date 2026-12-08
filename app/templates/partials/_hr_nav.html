@@ -1,4 +1,4 @@
-{# The Human Resources sub-menu. Needs hr_screens: (endpoint, label) pairs from app/routes/hr.py. #}
+{# The Human Resources sub-menu. Needs hr_screens: the (endpoint, label) pairs this person may open, from screens_for() in app/routes/hr.py. #}
 <nav class="sub-nav" aria-label="Human Resources">
   {% for endpoint, label in hr_screens %}
   <a class="sub-link" href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>

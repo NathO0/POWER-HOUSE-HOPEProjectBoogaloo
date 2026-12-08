@@ -89,7 +89,8 @@
               <td class="text-col">{{ e.lastname or '—' }}{% if e.firstname %}, {{ e.firstname }}{% endif %}<span class="sub-line phone-only">{{ e.empno }}</span></td>
               <td class="text-col">
                 {%- if e.jobcode -%}
-                  <span title="{{ e.jobcode }}">{{ e.jobdesc or e.jobcode }}</span>
+                  {% if can_view_history %}<a href="{{ url_for('hr.job_history_list', employee=e.empno) }}" title="Job history of {{ e.empno }}">{{ e.jobdesc or e.jobcode }}</a>
+                  {%- else %}<span title="{{ e.jobcode }}">{{ e.jobdesc or e.jobcode }}</span>{% endif %}
                   {%- if e.deptcode %}<span class="sub-line" title="{{ e.deptcode }}">{{ e.deptname or e.deptcode }}</span>{% endif -%}
                 {%- else -%}<span title="No job history yet">—</span>{%- endif -%}
               </td>
