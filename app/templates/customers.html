@@ -20,7 +20,7 @@
         <h1>Customers</h1>
         {% if can_add %}<button type="button" class="btn btn-solid" id="addCustomerButton">Add Customer</button>{% endif %}
       </div>
-      <p class="lead">Search the customers and filter them by pay terms.</p>
+      <p class="lead">Search the customers and filter them by pay terms.{% if see_deleted %} Deleted customers stay on the Inactive tab, where they can be restored.{% endif %}</p>
       <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('customers.customer_list') }}" role="search">
@@ -33,13 +33,22 @@
         </select>
         {% if sort != 'custno' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
         {% if descending %}<input type="hidden" name="dir" value="desc">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
         <button type="submit" class="btn btn-solid">Search</button>
         {% if q or data.payterm %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
       </form>
 
+      {% if see_deleted %}
+      <nav class="status-tabs" aria-label="Customer status">
+        {% for key, label in [('active', 'Active'), ('inactive', 'Inactive'), ('all', 'All')] %}
+        <a class="status-tab" data-status="{{ key }}" href="{{ status_link(key) }}"{% if data.status == key %} aria-current="page"{% endif %}>{{ label }} <span class="status-count">{{ data.counts[key] }}</span></a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+
       <p class="list-summary" role="status">
         {% if data.total == 0 %}
-          {% if q or data.payterm %}No customers match your search.{% else %}There are no customers yet.{% endif %}
+          {% if q or data.payterm %}No customers match your search.{% elif data.status == 'inactive' %}There are no deleted customers.{% else %}There are no customers yet.{% endif %}
         {% else %}
           Showing {{ data.first }}–{{ data.last }} of {{ data.total }} customers
         {% endif %}
@@ -59,17 +68,35 @@
               </th>
               {% endif %}
               {% endfor %}
-              {% if can_edit %}<th scope="col">Actions</th>{% endif %}
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for c in data.rows %}
-            <tr data-custno="{{ c.custno }}">
+            <tr data-custno="{{ c.custno }}"{% if see_deleted %} data-deleted="{{ 'yes' if c.is_deleted else 'no' }}"{% endif %}{% if c.is_deleted %} class="row-inactive"{% endif %}>
               <td>{{ c.custno }}</td>
               <td>{{ c.custname or '—' }}</td>
               <td>{{ c.address or '—' }}</td>
               <td>{{ c.payterm or '—' }}</td>
-              {% if can_edit %}<td class="row-actions"><button type="button" class="btn btn-outline" data-edit="{{ c.custno }}">Edit</button></td>{% endif %}
+              {% if see_deleted %}
+              <td>{% if c.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</td>
+              <td class="stamp-cell">
+                {%- if c.stamp_parts -%}
+                <span class="stamp-action">{{ c.stamp_parts.action }}</span><span class="stamp-at">{{ c.stamp_parts.at }}</span><span class="stamp-by" title="{{ c.stamp_parts.by }}">{{ c.stamp_parts.by }}</span>
+                {%- else %}{{ c.stamp or '—' }}{% endif -%}
+              </td>
+              {% endif %}
+              {% if can_edit or can_delete or can_restore %}
+              <td class="row-actions actions-col">
+                {% if c.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ c.custno }}" data-name="{{ c.custname }}">Restore</button>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ c.custno }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ c.custno }}" data-name="{{ c.custname }}">Delete</button>{% endif %}
+                {% endif %}
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -161,7 +188,22 @@
 </div>
 {% endif %}
 
-{% if can_add or can_edit %}
+{% if can_delete or can_restore %}
+<div class="overlay" id="confirmCustomerModal" data-can-restore="{{ 'yes' if can_restore else 'no' }}">
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmCustomerTitle" aria-describedby="confirmCustomerText">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="confirmCustomerTitle">Delete customer?</h2>
+    <p class="sub" id="confirmCustomerText"></p>
+    <p class="note" role="alert" hidden></p>
+    <div class="confirm-actions">
+      <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirmCustomerButton">Delete</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
 <script src="{{ url_for('static', filename='js/customers.js') }}"></script>
 {% endif %}
 {% endblock %}

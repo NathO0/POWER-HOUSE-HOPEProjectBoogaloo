@@ -150,4 +150,76 @@
       );
     });
   }
+
+  // ---- Delete and Restore: one confirm dialog for both ----
+  const confirmModal = document.getElementById("confirmCustomerModal");
+  if (confirmModal) {
+    const title = document.getElementById("confirmCustomerTitle");
+    const text = document.getElementById("confirmCustomerText");
+    const confirmButton = document.getElementById("confirmCustomerButton");
+    const cancelButton = confirmModal.querySelector(".confirm-actions [data-close]");
+    const note = confirmModal.querySelector(".note");
+    const canRestore = confirmModal.dataset.canRestore === "yes";
+    let pending = null; // { action: "delete" or "restore", custno }
+
+    function askToConfirm(action, custno, name) {
+      pending = { action, custno };
+      const label = custno + (name ? " (" + name + ")" : "");
+      if (action === "delete") {
+        title.textContent = "Delete customer?";
+        text.textContent =
+          "Customer " + label + " will be removed from the active list. " +
+          (canRestore ? "It stays on the Inactive tab, where you can restore it." : "Only an admin can restore it.");
+        confirmButton.textContent = "Delete";
+        confirmButton.className = "btn btn-danger";
+      } else {
+        title.textContent = "Restore customer?";
+        text.textContent = "Customer " + label + " will be active again.";
+        confirmButton.textContent = "Restore";
+        confirmButton.className = "btn btn-solid";
+      }
+      note.hidden = true;
+      note.textContent = "";
+      confirmButton.hidden = false;
+      confirmButton.disabled = false;
+      confirmModal.classList.add("open");
+      document.body.style.overflow = "hidden";
+      cancelButton.focus(); // the safe choice has the focus
+    }
+
+    document.querySelectorAll("[data-delete]").forEach((button) => {
+      button.addEventListener("click", () => askToConfirm("delete", button.dataset.delete, button.dataset.name));
+    });
+    document.querySelectorAll("[data-restore]").forEach((button) => {
+      button.addEventListener("click", () => askToConfirm("restore", button.dataset.restore, button.dataset.name));
+    });
+
+    confirmButton.addEventListener("click", async () => {
+      if (!pending) return;
+      const { action, custno } = pending;
+      const deleting = action === "delete";
+      confirmButton.disabled = true;
+      try {
+        const url = "/api/customers/" + encodeURIComponent(custno) + (deleting ? "" : "/restore");
+        const result = await callApi(url, deleting ? "DELETE" : "POST");
+        if (result.ok) {
+          sessionStorage.setItem("customerNote", "Customer " + custno + (deleting ? " deleted." : " restored."));
+          window.location.reload();
+          return;
+        }
+        // A refused delete says why, for example "3 active sale(s) still exist for this customer."
+        note.textContent = [result.error || "Something went wrong.", result.detail].filter(Boolean).join(" ");
+        note.hidden = false;
+        if (result.detail) {
+          confirmButton.hidden = true; // trying again cannot work until the sales are deleted
+          cancelButton.focus();
+        }
+      } catch (err) {
+        note.textContent = "Could not reach the server. Please try again.";
+        note.hidden = false;
+      } finally {
+        confirmButton.disabled = false;
+      }
+    });
+  }
 })();

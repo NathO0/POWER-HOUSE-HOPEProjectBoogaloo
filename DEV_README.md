@@ -122,14 +122,32 @@ The "User Management" link on `/home`, which opens `/users`, is for admins and s
 
 ## Customers
 
-`/customers` lists the active customers (deleted ones never show) with their number, name, address and pay terms. The Customer tile and sidebar entry lead there.
+`/customers` lists the customers with their number, name, address and pay terms. The Customer tile and sidebar entry lead there. Users see active customers only. Admins and Superadmins also see deleted ones (see Deleted customers below).
 
 - **Who can open it.** Anyone holding at least one Customer right (Add, Edit or Delete). The rights catalogue has no separate "view customer" right. Everyone else gets the "no access" screen, and superadmins always get in.
 - **Search.** The box matches the customer number, name or address anywhere in the text, ignoring upper and lower case. The characters `%`, `_` and `!` are searched as plain text, not as wildcards.
 - **Filter.** The pay-terms drop-down lists the terms that are in use (COD, 30D and 45D) and works together with the search. An unknown value in the address is ignored.
 - **Sort and paging.** Click the Number, Name or Pay terms header to sort, and click again to reverse it. Customers with the same value stay in number order. The list shows 25 customers per page, and the sort, search and filter are kept when you move between pages. A page number that does not exist is corrected to the nearest real page.
 - Empty names, addresses and pay terms show a dash.
-- Add, Edit, Delete and Restore for customers come with S2-DEV-02 and S2-DEV-03.
+- **Add and Edit** (S2-DEV-02) need the Add Customer and Edit Customer rights. The customer number cannot be changed after it is added, and a number that belongs to a deleted customer cannot be reused: the message says to restore that customer instead.
+
+### Deleted customers (S2-DEV-03)
+
+Deleting a customer is a soft delete: the row stays in the database with `is_deleted = true`, and Restore brings it back. The database triggers write the `DELETE` or `RESTORE` stamp and the `audit_log` entry, with the signed-in person's email as the actor.
+
+| | User | Admin and Superadmin |
+|---|---|---|
+| Sees | active customers only, read from `customer_active`, without Status or Stamp | the Active, Inactive and All tabs (All is the default), with a count on each, deleted rows shaded, and the Status and Stamp columns |
+| Delete | with the Delete Customer right | with the Delete Customer right (Superadmins hold every right) |
+| Restore | never: deleted customers are hidden from them | with the Delete Customer right, from the Inactive or All tab |
+
+- **Delete** asks for confirmation first, in a dialog that names the customer.
+- **A customer with active sales cannot be deleted** (S2-DBA-04). The database refuses with error code `23503` and the constraint `has_active_children`, and the dialog shows its reason, for example "3 active sale(s) still exist for this customer." The app checks both the code and the constraint name, because `23503` is also an ordinary foreign key error. Delete the sales first. Restoring is never refused.
+- A deleted customer has no Edit or Delete button, only Restore. Editing one through the API answers 404.
+- Restore uses the Delete Customer right because the rights catalogue has no separate restore right. Undoing a delete is treated as part of deleting.
+- The tabs, search, pay-terms filter and sort all work together, and the tab is kept when you search, sort or change page. The counts on the tabs follow the search and filter. A `?status=` value is ignored for Users, so they cannot reach deleted rows by editing the address.
+- On narrow screens the table scrolls sideways inside its box and the Actions column stays pinned on the right, so the buttons are always in reach. On phones the buttons stack.
+- `SPRINT2_TEST_DATA_ASSUMPTIONS.md` lists the records to test with: `D0004` is the deleted one, `C0001` has 3 sales, `C0015` has 1, and `D0001` to `D0003` and `D0005` can be deleted.
 
 ## Email
 
@@ -264,6 +282,16 @@ The user management and rights endpoints need an admin or superadmin session. Th
 | `PUT /api/users/<id>/rights` | `rights`: the full list of right codes the person should hold afterwards | 200 with `granted` and `revoked` counts | 400 not a list of codes or an unknown code, 404 user not found or not yours to manage |
 | `POST /api/users/<id>/role` | `role_code`: `admin` or `user` | 200 | 400 invalid role, your own account, a superadmin account, or an account that is not active yet; 404 user not found |
 
+The customer endpoints need a session and the right named in each row. They return 401 when signed out and 403 without the right. `custno` must be 1 to 5 letters or digits, or the answer is 404.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/customers/<custno>` | none (any Customer right) | 200 with `customer` | 404 not found or deleted |
+| `POST /api/customers` | `custno`, `custname`, `address`, `payterm` (Add Customer) | 201 with `customer` | 400 with `errors` per field, 409 number in use or belongs to a deleted customer |
+| `PATCH /api/customers/<custno>` | `custname`, `address`, `payterm` (Edit Customer) | 200 with `customer` | 400 with `errors` per field, 404 not found or deleted |
+| `DELETE /api/customers/<custno>` | none (Delete Customer) | 200 | 404 not found, 409 already deleted, 409 has active sales (with `detail` saying how many) |
+| `POST /api/customers/<custno>/restore` | none (Admin or Superadmin, and Delete Customer) | 200 | 404 not found, 409 already active |
+
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
 Wrong email, wrong password and an account with no password yet all give the same 401 message on purpose. A blocked or pending account is only named as such after the correct password is entered.
@@ -325,7 +353,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (Product, Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), Add, Edit, Delete and Restore for customers (S2-DEV-02 and S2-DEV-03), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (Product, Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 
