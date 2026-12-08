@@ -1,6 +1,7 @@
 """Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02), the
 employee list (S3-DEV-03), the employee form (S3-DEV-04), employee delete, restore and
-separation date (S3-DEV-05), job history (S3-DEV-06) and the employee profile (S3-DEV-07)."""
+separation date (S3-DEV-05), job history (S3-DEV-06) and the employee profile (S3-DEV-07).
+Salaries are shown only with View Job History (S3-DEV-08): see SALARY_RIGHT in app/permissions.py."""
 import datetime
 
 import psycopg2
@@ -29,7 +30,17 @@ from app.departments import (
 )
 from app.listing import SEE_DELETED_ROLES, list_status, today
 from app.navigation import build_nav, module_access
-from app.permissions import action_flags, checks_module_inside, module_required, right_required, roles_required
+from app.permissions import (
+    SALARY_RIGHT,
+    action_flags,
+    can_view_salary,
+    checks_module_inside,
+    module_required,
+    right_required,
+    roles_required,
+    shows_salary,
+    shows_salary_when_allowed,
+)
 from app.records import change_response, restore_hint
 from app.security import current_user, login_required
 
@@ -43,7 +54,7 @@ HR_SCREENS = [
     ("hr.department_list", "Departments", None),
     ("hr.job_list", "Jobs", None),
     # Job history holds salaries, so it is listed only for View Job History (S3-DEV-06)
-    ("hr.job_history_list", "Job history", jobhistory.RIGHTS["view"]),
+    ("hr.job_history_list", "Job history", SALARY_RIGHT),
 ]
 
 
@@ -466,11 +477,12 @@ def employee_list():
         # check the same rights again on every save.
         **flags,
         limits=form_limits(flags),
-        can_view_history=jobhistory.RIGHTS["view"] in granted,
+        can_view_history=can_view_salary(granted),
     )
 
 
 @hr_bp.get("/hr/employees/<empno>")
+@shows_salary_when_allowed
 @login_required
 @checks_module_inside("hr")
 def employee_view(empno):
@@ -493,7 +505,7 @@ def employee_view(empno):
         abort(404)
 
     flags = action_flags(granted, employees.RIGHTS, see_deleted)
-    can_view_history = jobhistory.RIGHTS["view"] in granted
+    can_view_history = can_view_salary(granted)
     # Salaries are read only for View Job History (the DBA's salary rule, S3-TST-04)
     timeline = jobhistory.job_timeline(code, day, person["sepdate"]) if can_view_history else None
     return render_template(
@@ -645,7 +657,8 @@ SAME_DATE = "This employee already has a job record starting on that date."
 
 
 @hr_bp.get("/hr/job-history")
-@right_required(jobhistory.RIGHTS["view"])
+@shows_salary
+@right_required(SALARY_RIGHT)
 def job_history_list():
     user = current_user()
     modules = module_access(user)
@@ -759,7 +772,8 @@ def job_history_problem(outcome, user):
 
 
 @hr_bp.get("/api/job-history/<empno>/<jobcode>/<effdate>")
-@right_required(jobhistory.RIGHTS["view"])
+@shows_salary
+@right_required(SALARY_RIGHT)
 def api_get_job_history(empno, jobcode, effdate):
     key = jobhistory.key_from_url(empno, jobcode, effdate)
     if key is None:

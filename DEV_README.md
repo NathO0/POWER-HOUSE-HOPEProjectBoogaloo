@@ -316,6 +316,24 @@ The employee row is locked while a record is saved, so a job change and an edit 
 - **Open job history** leads to the job history screen to add, edit or delete records. A new hire with no record yet gets an "Add the first job" link there for people with Add Job History.
 - `employee_profile()` in `app/employees.py` builds the header and `job_timeline()` in `app/jobhistory.py` the timeline. The job today comes from `employee_job_as_of()`, like everywhere else.
 
+### Salary visibility (S3-DEV-08)
+
+**Only View Job History (`hr.jhView`) may see a salary**, anywhere (S3-TST-04). It is one rule in one place: `SALARY_RIGHT` in `app/permissions.py`, with `can_view_salary(granted)` for pages that decide inside.
+
+| Where a salary can appear | Without View Job History |
+|---|---|
+| Job history screen and `GET /api/job-history/...` | 403, and Job history is left out of the HR sub-menu |
+| Profile | The header never has one. The job timeline is replaced by a note. |
+| Employee list, its filters and `GET /api/employees/...` | No salary column or field, for anyone |
+| Departments, Jobs, Home | Counts only |
+| Add, Edit and Delete Job History without View | They can be granted, but the screen they are used on needs View. The answer to an add or edit only repeats what was sent, and a refusal never names a salary. |
+
+- **Every route that answers with salaries is marked** with `@shows_salary`, straight under its `@blueprint.get(...)` line. `flask rights` fails if such a route does not check `@right_required(SALARY_RIGHT)`, and lists where salaries are shown. A page that adds them only for View Job History in its own code (the profile) is marked `@shows_salary_when_allowed` instead, so a reviewer knows where to look.
+- **For Sprint 4:** the Employee Job History report (S4-DEV-04) and any export that includes salary must be marked `@shows_salary` and also check View Job History, on top of its report right.
+- **The Rights dialog** says under View Job History that it is the only right that shows salaries, and warns when Add, Edit or Delete Job History is ticked without it ("... can only be used together with View Job History"). The warning does not stop the save.
+- Pages behind sign-in already send `Cache-Control: no-store`, so the browser does not keep a page with salaries after logout.
+- **The salary leak test** opens every HR page and read API (341 addresses: every employee, department, job and job record, every filter, sort and tab) as a User and an Admin with every HR right but View Job History, and as someone with only Add, Edit and Delete Job History, and looks for every salary on file. It finds none, and with View Job History every salary is where it should be. Breaking the profile on purpose (showing the timeline to everyone) makes it fail on every profile.
+
 ### Departments (S3-DEV-01)
 
 `/hr/departments` lists the departments with their code, name, how many people work in each **today**, and how many active job history rows use it.
@@ -608,9 +626,10 @@ Each screen has one table that says which right each action needs, and both the 
 - a route that changes data (POST, PUT, PATCH, DELETE) checks no role or right, apart from the sign-in and password routes, which are public on purpose,
 - a route checks a right that is not in the `permission` table,
 - a right in a built screen's `RIGHTS` table is not checked by any route,
-- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr` and their `/api/` addresses) checks a right from another module.
+- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr` and their `/api/` addresses) checks a right from another module,
+- a route marked `@shows_salary` does not check View Job History (S3-DEV-08).
 
-It also lists the rights no screen uses yet, which doubles as a list of the screens still to build.
+It also lists the routes that show salaries, and the rights no screen uses yet, which doubles as a list of the screens still to build.
 
 Run it before opening a pull request that adds or changes routes. A page that checks its module inside its own code (the list pages do, to reuse the result for the sidebar) is marked with `@checks_module_inside("customer")` under `@login_required`, so the command can see the check. That decorator only labels the page: the page must still call `module_access()` and `abort(403)`.
 

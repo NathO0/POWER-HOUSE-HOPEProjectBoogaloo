@@ -6,6 +6,34 @@ from app.navigation import module_access
 from app.rights import granted_codes
 from app.security import current_user, login_required
 
+# Salary (S3-DEV-08). Only View Job History may see a salary, anywhere: the job history
+# screen and its record API, the job timeline on the profile, and any later report or
+# export that shows one (S3-TST-04: "Any export or report: no salary"). Mark every route
+# that answers with salaries, so `flask rights` can check it (see shows_salary below).
+SALARY_RIGHT = "hr.jhView"
+
+
+def can_view_salary(granted):
+    """True when this set of right codes lets the person see salaries."""
+    return SALARY_RIGHT in granted
+
+
+def shows_salary(view):
+    """Marks a route whose answer holds salaries. `flask rights` fails unless the same
+    route checks View Job History itself, with @right_required(SALARY_RIGHT).
+    Put it straight under the @blueprint.get(...) line, above the right check."""
+    view.shows_salary = True
+    return view
+
+
+def shows_salary_when_allowed(view):
+    """Marks a page that adds salaries only for View Job History, checked in its own code
+    with can_view_salary() (the profile's job timeline). It checks nothing itself:
+    `flask rights` lists these pages so a reviewer knows where to look."""
+    view.shows_salary_inside = True
+    return view
+
+
 # Which roles each role may see, edit and block on the User Management screen.
 # An Admin manages Users only, so Admin and Superadmin accounts are hidden from them.
 MANAGEABLE_ROLES = {

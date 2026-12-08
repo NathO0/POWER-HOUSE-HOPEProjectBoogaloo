@@ -24,6 +24,10 @@
   .rights-count { font-weight: 400; font-size: 0.85rem; opacity: 0.7; }
   .rights-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.4rem 1rem; padding-top: 0.6rem; }
   .rights-check { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+  .rights-hint { display: block; font-size: 0.78rem; opacity: 0.75; }
+  .rights-check:has(.rights-hint) { align-items: flex-start; }  /* the box lines up with the name, not the hint */
+  .rights-check:has(.rights-hint) input { margin-top: 0.3rem; }
+  .rights-warning { margin: 0.6rem 0 0; padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #fbeccd; color: #6b4100; font-size: 0.85rem; }
 </style>
 
 <div class="wrap">

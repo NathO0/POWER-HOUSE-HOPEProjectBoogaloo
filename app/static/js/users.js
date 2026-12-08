@@ -260,6 +260,12 @@
 
   // ---- Rights dialog: five modules, a box per action, a box per module, All and None ----
 
+  // What a right does that its name does not say (S3-DEV-08: salary is shown only with View Job History)
+  const RIGHT_HINTS = { "hr.jhView": "The only right that shows salaries" };
+  // Rights that can only be used together with another one: the job history screen needs
+  // View Job History, so Add, Edit and Delete Job History do nothing without it
+  const NEEDS = { "hr.jhAdd": "hr.jhView", "hr.jhEdit": "hr.jhView", "hr.jhDelete": "hr.jhView" };
+
   function rightsBoxes() {
     return Array.from(rightsBody.querySelectorAll("input[data-perm]"));
   }
@@ -271,11 +277,17 @@
     });
   }
 
-  function checkLabel(box, text) {
+  function checkLabel(box, text, hint) {
     const label = document.createElement("label");
     label.className = "rights-check";
     const span = document.createElement("span");
     span.textContent = text;
+    if (hint) {
+      const small = document.createElement("small");
+      small.className = "rights-hint";
+      small.textContent = hint;
+      span.appendChild(small);
+    }
     label.append(box, span);
     return label;
   }
@@ -302,15 +314,35 @@
         box.value = r.perm_code;
         box.dataset.perm = r.perm_code;
         box.checked = r.granted;
-        grid.appendChild(checkLabel(box, r.perm_name));
+        grid.appendChild(checkLabel(box, r.perm_name, RIGHT_HINTS[r.perm_code]));
         return box;
       });
+
+      // A warning when a right is ticked without the one it needs
+      const warning = document.createElement("p");
+      warning.className = "rights-warning";
+      warning.setAttribute("role", "status");
+      warning.hidden = true;
+      const byCode = Object.fromEntries(boxes.map((b) => [b.dataset.perm, b]));
+      const names = Object.fromEntries(m.rights.map((r) => [r.perm_code, r.perm_name]));
 
       function sync() {
         const ticked = boxes.filter((b) => b.checked).length;
         moduleBox.checked = boxes.length > 0 && ticked === boxes.length;
         moduleBox.indeterminate = ticked > 0 && ticked < boxes.length;
         count.textContent = ticked + " of " + boxes.length;
+        const missing = {};
+        boxes.forEach((b) => {
+          const need = NEEDS[b.dataset.perm];
+          if (b.checked && need && byCode[need] && !byCode[need].checked) {
+            (missing[need] = missing[need] || []).push(names[b.dataset.perm]);
+          }
+        });
+        const lines = Object.entries(missing).map(
+          ([need, rights]) => rights.join(", ") + " can only be used together with " + names[need] + "."
+        );
+        warning.textContent = lines.join(" ");
+        warning.hidden = lines.length === 0;
       }
       boxes.forEach((b) => b.addEventListener("change", sync));
       moduleBox.addEventListener("change", () => {
@@ -321,7 +353,7 @@
       });
       sync();
 
-      group.append(head, grid);
+      group.append(head, grid, warning);
       rightsBody.appendChild(group);
     });
   }

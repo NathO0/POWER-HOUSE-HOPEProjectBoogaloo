@@ -6,6 +6,8 @@ import sys
 
 import click
 
+from app.permissions import SALARY_RIGHT
+
 # Endpoints anyone may call: signing in and out, registering, and the password links
 PUBLIC_WRITES = {
     "/api/register",
@@ -63,6 +65,10 @@ def requirement(view):
         parts.append("any " + module + " right")
     if not parts and getattr(view, "requires_login", False):
         parts.append("signed in")
+    if getattr(view, "shows_salary", False):
+        parts.append("shows salary")
+    elif getattr(view, "shows_salary_inside", False):
+        parts.append("salary only for " + SALARY_RIGHT)
     return ", ".join(parts) or "anyone"
 
 
@@ -74,8 +80,9 @@ def register(app):
         It fails when a route that changes data (POST, PUT, PATCH or DELETE) is
         neither public on purpose nor checked by a role or right, when a route asks
         for a right the database does not have, when a right in a built screen's
-        RIGHTS table is not checked by any route, or when a route checks a right of
-        another module.
+        RIGHTS table is not checked by any route, when a route checks a right of
+        another module, or when a route marked @shows_salary does not check View Job
+        History (S3-DEV-08).
         """
         problems, used = [], set()
         rows = []
@@ -89,6 +96,8 @@ def register(app):
             if right:
                 used.add(right)
             rows.append((", ".join(methods), rule.rule, needs))
+            if getattr(view, "shows_salary", False) and right != SALARY_RIGHT:
+                problems.append(f"{rule.rule} shows salaries but does not check {SALARY_RIGHT} (View Job History)")
             writes = WRITE_METHODS.intersection(methods)
             guarded = getattr(view, "required_right", None) or getattr(view, "required_roles", None)
             if writes and rule.rule not in PUBLIC_WRITES and not guarded:
@@ -135,4 +144,10 @@ def register(app):
             f"OK: every route that changes data is guarded, all {len(needed)} rights of the built screens are "
             f"checked by a route, and every route checks a right of its own module."
         )
+        salary = sorted(r.rule for r in app.url_map.iter_rules() if getattr(app.view_functions[r.endpoint], "shows_salary", False))
+        inside = sorted(r.rule for r in app.url_map.iter_rules()
+                        if getattr(app.view_functions[r.endpoint], "shows_salary_inside", False))
+        click.echo(f"Salary: {len(salary)} route(s) show salaries, each behind {SALARY_RIGHT} (View Job History): "
+                   + ", ".join(salary) + f". {len(inside)} page(s) add them only for {SALARY_RIGHT} in their own code: "
+                   + ", ".join(inside) + ".")
         click.echo(f"Not built yet ({len(not_built)} rights): " + ", ".join(not_built))

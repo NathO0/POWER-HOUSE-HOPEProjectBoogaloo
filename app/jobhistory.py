@@ -26,6 +26,7 @@ from app.employees import EMPNO_RE, span_text
 from app.jobs import JOBCODE_RE
 from app.departments import DEPTCODE_RE
 from app.listing import MAX_DATE, MIN_DATE, STATUSES, TODAY_SQL, like_pattern, page_bounds, parse_date, split_stamp
+from app.permissions import SALARY_RIGHT
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -35,7 +36,7 @@ CHANGE_DAYS_AHEAD = 365              # a change can be scheduled up to a year ah
 
 # The rights behind each action (S1-DBA-05 catalogue). The buttons and the server
 # checks both read this table, so they cannot disagree. "view" opens the screen.
-RIGHTS = {"view": "hr.jhView", "add": "hr.jhAdd", "edit": "hr.jhEdit", "delete": "hr.jhDelete"}
+RIGHTS = {"view": SALARY_RIGHT, "add": "hr.jhAdd", "edit": "hr.jhEdit", "delete": "hr.jhDelete"}
 DELETE_RIGHT_NAME = "Delete Job History"
 
 # What the changes report
