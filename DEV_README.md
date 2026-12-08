@@ -223,7 +223,7 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `clean_text()` in `app/listing.py` | The check for one required text box: trimmed, not empty, no control characters, not too long |
 | `app/records.py` | Soft delete and restore for any table: `set_record_deleted()` (locks the row, reads the database's `has_active_children` refusal), `change_response()` (the JSON answers), `can_restore()` and `restore_hint()`. Add a table to `SOFT_DELETE_TABLES` to use it. |
 | `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. |
-| `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` shows the whole setup in 20 lines. |
+| `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` and `jobs.js` show the whole setup in 20 lines each. |
 | `templates/partials/_hr_nav.html` | The Human Resources sub-menu |
 
 Every dialog opened through `forms.js` puts the keyboard focus inside it: on the first box for Add and Edit, and on Cancel for Delete, so pressing Enter by accident never deletes anything.
@@ -244,6 +244,19 @@ The Human Resources tile and sidebar entry open `/hr/departments`, the first HR 
 - **Delete Department** (`hr.deptDelete`) asks for confirmation. **The database refuses while active job history uses the department** (S3-DBA-04), and the dialog shows its reason, for example "7 active job history row(s) still use this department." for `IT`. Every sample department is in use. The demo department `DP3` is unused, so it can be deleted, and `DP2` is the deleted one for testing Restore.
 - **Restore** needs Admin or Superadmin and the Delete Department right.
 - The test cases and starting counts (10 active, 1 inactive, 11 in all) are in `SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md`.
+
+### Jobs (S3-DEV-02)
+
+`/hr/jobs` is the second item in the HR sub-menu. It works like Departments, on the `job` table: code, title, how many people hold the job **today**, and how many active job history rows use it.
+
+- **Employees today** counts each active employee once, by their current job (`employee_current_job`), leaving out anyone whose separation date has passed. A future job change does not count yet: `E0001` counts under `DJ02` Team Lead until the move to `DJ05` Department Head takes effect.
+- **Users** see active jobs only, from `job_active`. **Admins and Superadmins** get the tabs, shaded deleted rows and the Status and Stamp columns.
+- **Search** matches the code or title. **Sort** by code, title or employees today.
+- **Add Job** (`hr.jobAdd`): a code of 1 to 4 letters or digits, saved in capitals, and a title of up to 20 characters (`jobCode VARCHAR(4)`, `jobDesc VARCHAR(20)`). A code already used, or used by a deleted job, is refused, and the second case says to restore it.
+- **Edit Job** (`hr.jobEdit`) changes the title. The code cannot change, because job history rows point to it.
+- **Delete Job** (`hr.jobDelete`) asks for confirmation. **The database refuses while active job history uses the job**, and the dialog shows its reason, for example "13 active job history row(s) still use this job." for `SA1`. The unused jobs `DJ04` (its title is exactly 20 characters) and `HRS` can be deleted, and `DJ03` Legacy Role is the deleted one for testing Restore.
+- **Restore** needs Admin or Superadmin and the Delete Job right.
+- Starting counts: 18 active, 1 inactive, 19 in all (`SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md`).
 
 ## Email
 
@@ -408,6 +421,21 @@ A price is named by its product and date in the address, for example `/api/price
 | `DELETE /api/prices/<prodcode>/<effdate>` | none (Delete Price) | 200 | 404, 409 already deleted, 409 used by sales (with `detail`) |
 | `POST /api/prices/<prodcode>/<effdate>/restore` | none (Admin or Superadmin, and Delete Price) | 200 | 404, 409 already active, product deleted, or would re-price sales (with `detail`) |
 
+The Human Resources endpoints work the same way. Loading one record needs any HR right. `deptcode` must be 1 to 3 letters or digits and `jobcode` 1 to 4, or the answer is 404.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/departments/<deptcode>` | none | 200 with `department` | 404 not found or deleted |
+| `POST /api/departments` | `deptcode`, `deptname` (Add Department) | 201 with `department` | 400 with `errors` per field, 409 code in use or belongs to a deleted department |
+| `PATCH /api/departments/<deptcode>` | `deptname` (Edit Department) | 200 with `department` | 400 with `errors`, 404 not found or deleted |
+| `DELETE /api/departments/<deptcode>` | none (Delete Department) | 200 | 404, 409 already deleted, 409 used by active job history (with `detail`) |
+| `POST /api/departments/<deptcode>/restore` | none (Admin or Superadmin, and Delete Department) | 200 | 404, 409 already active |
+| `GET /api/jobs/<jobcode>` | none | 200 with `job` | 404 not found or deleted |
+| `POST /api/jobs` | `jobcode`, `jobdesc` (Add Job) | 201 with `job` | 400 with `errors` per field, 409 code in use or belongs to a deleted job |
+| `PATCH /api/jobs/<jobcode>` | `jobdesc` (Edit Job) | 200 with `job` | 400 with `errors`, 404 not found or deleted |
+| `DELETE /api/jobs/<jobcode>` | none (Delete Job) | 200 | 404, 409 already deleted, 409 used by active job history (with `detail`) |
+| `POST /api/jobs/<jobcode>/restore` | none (Admin or Superadmin, and Delete Job) | 200 | 404, 409 already active |
+
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
 Wrong email, wrong password and an account with no password yet all give the same 401 message on purpose. A blocked or pending account is only named as such after the correct password is entered.
@@ -429,7 +457,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/customers.py`, `app/routes/customers.py` | the customer list, form, delete and restore |
 | `app/products.py`, `app/routes/products.py` | the product list, product page, form, delete and restore |
 | `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
-| `app/departments.py`, `app/routes/hr.py` | departments, and the Human Resources screens to come |
+| `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | departments and jobs, and the Human Resources screens to come |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -471,6 +499,7 @@ Each screen has one table that says which right each action needs, and both the 
 | Products | `RIGHTS` in `app/products.py` | `products.add` | `products.edit` | `products.delete` |
 | Price history | `RIGHTS` in `app/prices.py` | `products.priceAdd` | `products.priceEdit` | `products.priceDelete` |
 | Departments | `RIGHTS` in `app/departments.py` | `hr.deptAdd` | `hr.deptEdit` | `hr.deptDelete` |
+| Jobs | `RIGHTS` in `app/jobs.py` | `hr.jobAdd` | `hr.jobEdit` | `hr.jobDelete` |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records.
@@ -501,7 +530,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (jobs and employees in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (employees and job history in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

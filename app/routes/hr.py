@@ -1,9 +1,10 @@
-"""Human Resources screens (Sprint 3). Departments come first (S3-DEV-01); jobs and
-employees join HR_SCREENS as they are built."""
+"""Human Resources screens (Sprint 3): departments (S3-DEV-01) and jobs (S3-DEV-02).
+Employees join HR_SCREENS when they are built."""
 import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 from app.audit import audit_name
+from app import jobs
 from app.departments import (
     DEFAULT_SORT,
     DELETE_RIGHT_NAME,
@@ -35,6 +36,7 @@ hr_bp = Blueprint("hr", __name__)
 # The HR sub-menu: (endpoint, label). Add each HR screen here when it is built.
 HR_SCREENS = [
     ("hr.department_list", "Departments"),
+    ("hr.job_list", "Jobs"),
 ]
 
 NOT_FOUND_MESSAGE = "Department not found."
@@ -196,3 +198,161 @@ def api_delete_department(deptcode):
 @right_required(RIGHTS["delete"])
 def api_restore_department(deptcode):
     return change_deleted(deptcode, False)
+
+
+
+# ---- Jobs (S3-DEV-02): the same as departments, on the job table ----------------------
+
+JOB_NOT_FOUND = "Job not found."
+
+
+@hr_bp.get("/hr/jobs")
+@login_required
+@checks_module_inside("hr")
+def job_list():
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "hr"), None)
+    if module is None or not module["accessible"]:
+        abort(403)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
+    status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
+
+    q = request.args.get("q", "").strip()[:jobs.MAX_SEARCH]
+    sort = request.args.get("sort", jobs.DEFAULT_SORT)
+    if sort not in jobs.SORT_COLUMNS:
+        sort = jobs.DEFAULT_SORT
+    descending = request.args.get("dir") == "desc"
+    page = request.args.get("page", 1, type=int)
+
+    data = jobs.job_page(q, sort, descending, page, status=status, with_status=see_deleted)
+
+    def link(**changes):
+        args = {
+            "q": q or None,
+            "status": data["status"] if data["status"] != default_status else None,
+            "sort": sort if sort != jobs.DEFAULT_SORT else None,
+            "dir": "desc" if descending else None,
+            "page": None,
+        }
+        args.update(changes)
+        return url_for("hr.job_list", **args)
+
+    def page_link(number):
+        return link(page=number if number > 1 else None)
+
+    def sort_link(key):
+        return link(sort=key if key != jobs.DEFAULT_SORT else None, dir="desc" if sort == key and not descending else None, page=None)
+
+    def status_link(key):
+        return link(status=key if key != default_status else None, page=None)
+
+    return render_template(
+        "jobs.html",
+        nav=build_nav(user, modules),
+        hr_screens=HR_SCREENS,
+        data=data,
+        q=q,
+        sort=sort,
+        descending=descending,
+        default_status=default_status,
+        page_link=page_link,
+        sort_link=sort_link,
+        status_link=status_link,
+        clear_link=link(q=None, page=None),
+        see_deleted=see_deleted,
+        # The buttons follow the rights (RIGHTS in app/jobs.py), and the routes below
+        # check the same rights again on every save.
+        **action_flags(granted, jobs.RIGHTS, see_deleted),
+        limits={"jobcode": jobs.MAX_JOBCODE, "jobdesc": jobs.MAX_JOBDESC},
+    )
+
+
+@hr_bp.get("/api/jobs/<jobcode>")
+@module_required("hr")
+def api_get_job(jobcode):
+    if not jobs.JOBCODE_RE.fullmatch(jobcode):
+        return jsonify(ok=False, error=JOB_NOT_FOUND), 404
+    try:
+        job = jobs.get_job(jobcode.upper())
+    except psycopg2.Error:
+        current_app.logger.exception("Loading a job failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if job is None:
+        return jsonify(ok=False, error=JOB_NOT_FOUND), 404
+    return jsonify(ok=True, job=job)
+
+
+@hr_bp.post("/api/jobs")
+@right_required(jobs.RIGHTS["add"])
+def api_add_job():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+    values, errors = jobs.clean_job(data, creating=True)
+    if errors:
+        return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+
+    user = current_user()
+    try:
+        result = jobs.create_job(values["jobcode"], values["jobdesc"], audit_name(user))
+    except psycopg2.Error:
+        current_app.logger.exception("Adding a job failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+
+    if result == jobs.DUPLICATE:
+        message = f"Job code {values['jobcode']} already exists."
+        return jsonify(ok=False, error=message, errors={"jobcode": message}), 409
+    if result == jobs.DELETED_DUPLICATE:
+        message = f"Job code {values['jobcode']} belongs to a deleted job. " + restore_hint(user, jobs.RIGHTS["delete"], jobs.DELETE_RIGHT_NAME)
+        return jsonify(ok=False, error=message, errors={"jobcode": message}), 409
+    return jsonify(ok=True, job=values), 201
+
+
+@hr_bp.patch("/api/jobs/<jobcode>")
+@right_required(jobs.RIGHTS["edit"])
+def api_edit_job(jobcode):
+    if not jobs.JOBCODE_RE.fullmatch(jobcode):
+        return jsonify(ok=False, error=JOB_NOT_FOUND), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+    values, errors = jobs.clean_job(data, creating=False)
+    if errors:
+        return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+
+    code = jobcode.upper()
+    try:
+        result = jobs.update_job(code, values["jobdesc"], audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Editing a job failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if result == jobs.NOT_FOUND:
+        return jsonify(ok=False, error=JOB_NOT_FOUND), 404
+    return jsonify(ok=True, job={"jobcode": code, **values})
+
+
+def change_job_deleted(jobcode, deleted):
+    """Shared by Delete and Restore. The decorators on each route check who may do it."""
+    if not jobs.JOBCODE_RE.fullmatch(jobcode):
+        return jsonify(ok=False, error=JOB_NOT_FOUND), 404
+    code = jobcode.upper()
+    try:
+        outcome = jobs.set_job_deleted(code, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting a job failed" if deleted else "Restoring a job failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    return change_response(outcome, "Job", code, f"Job {code} cannot be deleted while job history uses it.")
+
+
+@hr_bp.delete("/api/jobs/<jobcode>")
+@right_required(jobs.RIGHTS["delete"])
+def api_delete_job(jobcode):
+    return change_job_deleted(jobcode, True)
+
+
+@hr_bp.post("/api/jobs/<jobcode>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required(jobs.RIGHTS["delete"])
+def api_restore_job(jobcode):
+    return change_job_deleted(jobcode, False)
