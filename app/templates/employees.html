@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Employees | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'hr' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <p class="section-label">Human Resources</p>
+      {% include "partials/_hr_nav.html" %}
+
+      <div class="list-head">
+        <h1>Employees</h1>
+      </div>
+      <p class="lead">Search by employee number or name, and filter by department, job or whether the person still works here. The department and job shown are the ones that apply today.{% if see_deleted %} Deleted employee records are on the Inactive tab.{% endif %}</p>
+
+      <form class="list-toolbar" method="get" action="{{ url_for('hr.employee_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search by number or name" aria-label="Search employees" maxlength="100">
+        <span class="toolbar-break"></span>
+        <select name="dept" class="filter-select" aria-label="Department">
+          <option value="">All departments</option>
+          {% for d in departments %}
+          <option value="{{ d.code }}"{% if d.code == dept %} selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+        <select name="job" class="filter-select" aria-label="Job">
+          <option value="">All jobs</option>
+          <option value="{{ no_job }}"{% if job == no_job %} selected{% endif %}>No job yet</option>
+          {% for j in jobs %}
+          <option value="{{ j.code }}"{% if j.code == job %} selected{% endif %}>{{ j.name }}</option>
+          {% endfor %}
+        </select>
+        <select name="employment" class="filter-select" aria-label="Employment">
+          {% for value, label in employment_labels %}
+          <option value="{{ value }}"{% if value == employment %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if sort != 'name' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if descending %}<input type="hidden" name="dir" value="desc">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if filtered %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      {% if see_deleted %}{% set tabs_label = 'Employee status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if filtered %}No employees match your search.{% elif data.status == 'inactive' %}There are no deleted employees.{% else %}There are no employees yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} employee{{ "s" if data.total != 1 }}
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
+              {% macro aria_sort(keys) %}{% if sort in keys %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
+              <th scope="col"{{ aria_sort(['empno']) }}>{{ sort_header('empno', 'Emp. no.') }}</th>
+              <th scope="col"{{ aria_sort(['name']) }}>{{ sort_header('name', 'Name') }}</th>
+              {# One column for the position: the job, with its department under it. Both sort from here. #}
+              <th scope="col"{{ aria_sort(['job', 'department']) }}>{{ sort_header('job', 'Job') }} / {{ sort_header('department', 'Department') }}</th>
+              <th scope="col"{{ aria_sort(['hiredate']) }}>{{ sort_header('hiredate', 'Hired') }}</th>
+              <th scope="col"{{ aria_sort(['sepdate']) }}>{{ sort_header('sepdate', 'Left') }}</th>
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in data.rows %}
+            <tr data-empno="{{ e.empno }}" data-dept="{{ e.deptcode or '' }}" data-job="{{ e.jobcode or '' }}" data-left="{{ 'yes' if e.has_left else 'no' }}"{% if see_deleted %} data-deleted="{{ 'yes' if e.is_deleted else 'no' }}"{% endif %}{% if e.is_deleted %} class="row-inactive"{% endif %}>
+              <td>{{ e.empno }}</td>
+              <td class="text-col">{{ e.lastname or '—' }}{% if e.firstname %}, {{ e.firstname }}{% endif %}</td>
+              <td class="text-col">
+                {%- if e.jobcode -%}
+                  <span title="{{ e.jobcode }}">{{ e.jobdesc or e.jobcode }}</span>
+                  {%- if e.deptcode %}<span class="sub-line" title="{{ e.deptcode }}">{{ e.deptname or e.deptcode }}</span>{% endif -%}
+                {%- else -%}<span title="No job history yet">—</span>{%- endif -%}
+              </td>
+              <td class="date-cell">{{ e.hiredate.isoformat() if e.hiredate else '—' }}</td>
+              <td class="date-cell">{% if e.sepdate %}{{ e.sepdate.isoformat() }}{% if not e.has_left %} <span class="chip chip-soon">Upcoming</span>{% endif %}{% else %}—{% endif %}</td>
+              {% if see_deleted %}{% with row = e %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "partials/_pager.html" %}
+      {% endif %}
+    </main>
+  </div>
+</div>
+{% endblock %}

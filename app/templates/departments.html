@@ -65,7 +65,7 @@
             <tr data-deptcode="{{ d.deptcode }}" data-employees="{{ d.employees }}" data-job-history="{{ d.job_history }}"{% if see_deleted %} data-deleted="{{ 'yes' if d.is_deleted else 'no' }}"{% endif %}{% if d.is_deleted %} class="row-inactive"{% endif %}>
               <td>{{ d.deptcode }}</td>
               <td class="text-col">{{ d.deptname or '—' }}</td>
-              <td class="num">{{ d.employees }}</td>
+              <td class="num">{% if d.employees %}<a href="{{ url_for('hr.employee_list', dept=d.deptcode, employment='employed') }}" aria-label="{{ d.employees }} employees in {{ d.deptname or d.deptcode }} today">{{ d.employees }}</a>{% else %}0{% endif %}</td>
               <td class="num">{{ d.job_history or '—' }}</td>
               {% if see_deleted %}{% with row = d %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
               {% if can_edit or can_delete or can_restore %}

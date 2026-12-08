@@ -225,12 +225,26 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. |
 | `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` and `jobs.js` show the whole setup in 20 lines each. |
 | `templates/partials/_hr_nav.html` | The Human Resources sub-menu |
+| `toolbar-break`, `filter-select` and `sub-line` in `_app_shell_style.html` | A list with several filters: put `<span class="toolbar-break"></span>` after the search box and give each filter `class="filter-select"`, so the filters share the next row (one per row on phones). `sub-line` is a second, quieter line in a cell, such as the department under a job. |
 
 Every dialog opened through `forms.js` puts the keyboard focus inside it: on the first box for Add and Edit, and on Cancel for Delete, so pressing Enter by accident never deletes anything.
 
 ## Human Resources
 
-The Human Resources tile and sidebar entry open `/hr/departments`, the first HR screen. A sub-menu at the top of each HR page leads to the others as they are built: add each one to `HR_SCREENS` in `app/routes/hr.py`. Any one HR right opens the HR screens, as for the other modules.
+The Human Resources tile and sidebar entry open `/hr/employees`, the first HR screen (`MODULE_SCREENS` in `app/navigation.py`). A sub-menu at the top of each HR page leads to the others as they are built: add each one to `HR_SCREENS` in `app/routes/hr.py`. Any one HR right opens the HR screens, as for the other modules.
+
+### Employees (S3-DEV-03)
+
+`/hr/employees` lists the employees with their number, name, job and department **today**, hire date and separation date.
+
+- **Job and department** come from the database (S3-DBA-01), never from app code: Users read `employee_current_job`, and Admins read `employee` with `employee_job_as_of()`, so deleted employees can appear too. A job change dated in the future does not show until its date: `E0001` is Team Lead until 2027-02-01. An employee with no job history yet shows a dash. They share one column, the job with its department under it, and its header sorts by either.
+- **No salary**, on purpose. Salary belongs to the job history and only the View Job History right may see it (S3-DEV-08).
+- **Users** see active employees only. **Admins and Superadmins** get the Active / Inactive / All tabs (39 / 1 / 40), shaded deleted rows and the Status and Stamp columns.
+- **Search** matches the employee number, last name or first name, ignoring case. These are the three columns the DB Admin indexed (S3-DBA-06), and the search counts in `SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md` all match. Tell the DB Admin before searching another column. `%` and `_` are searched as plain characters.
+- **Filters:** department today, job today (with **No job yet** for new hires), and **Still employed** or **Left the company**. Someone whose separation date has passed has left; a separation date still to come shows as Upcoming and counts as still employed. Leaving is not the same as a deleted record (guide 2.3): `E0002` has left but is still an Active record. Only active departments and jobs are offered, and any other value in the address is ignored.
+- **Sort** by number, name (the default), job, department, hire date or separation date.
+- The **Employees today** counts on the Departments and Jobs pages link here with the matching filters, and the two numbers always agree.
+- Add, Edit, Delete and Restore come with S3-DEV-04 and S3-DEV-05, and the profile with S3-DEV-07.
 
 ### Departments (S3-DEV-01)
 
@@ -457,7 +471,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/customers.py`, `app/routes/customers.py` | the customer list, form, delete and restore |
 | `app/products.py`, `app/routes/products.py` | the product list, product page, form, delete and restore |
 | `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
-| `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | departments and jobs, and the Human Resources screens to come |
+| `app/employees.py`, `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | the employee list, departments and jobs, and the Human Resources screens to come |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -530,7 +544,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (employees and job history in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (the employee form, profile and job history in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 
