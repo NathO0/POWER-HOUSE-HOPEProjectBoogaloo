@@ -40,6 +40,9 @@
   .row-actions { white-space: nowrap; }
   .row-actions .btn + .btn { margin-left: 0.4rem; }
   .field-error { margin: 0.3rem 0 0; font-size: 0.85rem; font-weight: 600; color: #e5484d; }
+  /* Drop-downs in the dialogs match the text boxes (landing.css styles .field input only) */
+  .field select { width: 100%; min-height: 2.75rem; padding: 0.6rem 0.8rem; font: inherit; border: 1.5px solid var(--line, #d9ddd6); border-radius: 8px; background: var(--white, #fff); color: var(--ink, #14211d); }
+  .field select:focus { outline: none; border-color: var(--teal, #0d5c4f); box-shadow: 0 0 0 3px var(--mint, #d8ece6); }
   /* Deleted records (guide 3.3): Active / Inactive / All tabs, shaded rows, Status and Stamp columns */
   .status-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.25rem 0 0.5rem; padding: 0.25rem; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 0.65rem; }
   .status-tab { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1rem; border-radius: 0.45rem; color: inherit; font-weight: 500; text-decoration: none; }

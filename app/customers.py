@@ -3,7 +3,7 @@ import re
 from psycopg2 import errors
 
 from app.db import get_connection
-from app.listing import STATUSES, like_pattern, page_bounds, split_stamp
+from app.listing import CONTROL_CHARS, STATUSES, like_pattern, page_bounds, split_stamp
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -17,7 +17,6 @@ MAX_NAME = 20
 MAX_ADDRESS = 50
 PAY_TERMS = ("COD", "30D", "45D")
 CUSTNO_RE = re.compile(r"[A-Za-z0-9]{1,5}")
-CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 # What create_customer, update_customer, delete_customer and restore_customer report
 OK = "ok"

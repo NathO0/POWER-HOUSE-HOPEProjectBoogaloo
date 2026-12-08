@@ -1,4 +1,6 @@
 (function () {
+  // callApi, openModal, submitForm and the notes live in forms.js, shared with the product screen
+  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote } = window.HopeForms;
   const addModal = document.getElementById("addCustomerModal");
   const editModal = document.getElementById("editCustomerModal");
   const listNote = document.getElementById("listNote");
@@ -6,78 +8,7 @@
   // All text from the server goes in with textContent, never as HTML.
 
   // A note left by the save that reloaded the page
-  const saved = sessionStorage.getItem("customerNote");
-  if (saved && listNote) {
-    listNote.textContent = saved;
-    listNote.hidden = false;
-    sessionStorage.removeItem("customerNote");
-  }
-
-  async function callApi(url, method, data) {
-    const options = { method, headers: { "Content-Type": "application/json" } };
-    if (data !== undefined) options.body = JSON.stringify(data);
-    const response = await fetch(url, options);
-    if (response.status === 401) {
-      window.location.href = "/?signin=1"; // the session ended
-      return { ok: false, error: "Please sign in." };
-    }
-    return response.json();
-  }
-
-  function openModal(modal) {
-    modal.classList.add("open");
-    document.body.style.overflow = "hidden";
-    const first = modal.querySelector("input:not([disabled]), select");
-    if (first) first.focus();
-  }
-
-  function clearErrors(form) {
-    form.querySelectorAll("[data-error-for]").forEach((p) => {
-      p.hidden = true;
-      p.textContent = "";
-    });
-    const note = form.querySelector(".note");
-    note.hidden = true;
-    note.textContent = "";
-  }
-
-  function showErrors(form, result) {
-    let shown = 0;
-    Object.entries(result.errors || {}).forEach(([field, message]) => {
-      const p = form.querySelector('[data-error-for="' + field + '"]');
-      if (p) {
-        p.textContent = message;
-        p.hidden = false;
-        shown += 1;
-      }
-    });
-    if (!shown) {
-      const note = form.querySelector(".note");
-      note.textContent = result.error || "Something went wrong.";
-      note.hidden = false;
-    }
-  }
-
-  // Sends a form. Errors appear next to the boxes. onSuccess runs when it worked.
-  async function submitForm(form, send, onSuccess) {
-    clearErrors(form);
-    const button = form.querySelector("button[type=submit]");
-    button.disabled = true;
-    try {
-      const result = await send(Object.fromEntries(new FormData(form)));
-      if (result.ok) {
-        onSuccess(result);
-      } else {
-        showErrors(form, result);
-      }
-    } catch (err) {
-      const note = form.querySelector(".note");
-      note.textContent = "Could not reach the server. Please try again.";
-      note.hidden = false;
-    } finally {
-      button.disabled = false;
-    }
-  }
+  showLeftNote("customerNote", listNote);
 
   // ---- Add Customer ----
   const addButton = document.getElementById("addCustomerButton");
@@ -95,7 +26,7 @@
         (data) => callApi("/api/customers", "POST", data),
         (result) => {
           // Show the new customer: search for its number
-          sessionStorage.setItem("customerNote", "Customer " + result.customer.custno + " added.");
+          leaveNote("customerNote", "Customer " + result.customer.custno + " added.");
           window.location.href = "/customers?q=" + encodeURIComponent(result.customer.custno);
         }
       );
@@ -144,7 +75,7 @@
             payterm: data.payterm,
           }),
         () => {
-          sessionStorage.setItem("customerNote", "Customer " + editing + " saved.");
+          leaveNote("customerNote", "Customer " + editing + " saved.");
           window.location.reload();
         }
       );
@@ -182,9 +113,7 @@
       note.textContent = "";
       confirmButton.hidden = false;
       confirmButton.disabled = false;
-      confirmModal.classList.add("open");
-      document.body.style.overflow = "hidden";
-      cancelButton.focus(); // the safe choice has the focus
+      openModal(confirmModal, cancelButton); // the safe choice has the focus
     }
 
     document.querySelectorAll("[data-delete]").forEach((button) => {
@@ -203,7 +132,7 @@
         const url = "/api/customers/" + encodeURIComponent(custno) + (deleting ? "" : "/restore");
         const result = await callApi(url, deleting ? "DELETE" : "POST");
         if (result.ok) {
-          sessionStorage.setItem("customerNote", "Customer " + custno + (deleting ? " deleted." : " restored."));
+          leaveNote("customerNote", "Customer " + custno + (deleting ? " deleted." : " restored."));
           window.location.reload();
           return;
         }

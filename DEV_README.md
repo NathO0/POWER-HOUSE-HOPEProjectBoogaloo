@@ -154,12 +154,21 @@ Deleting a customer is a soft delete: the row stays in the database with `is_del
 `/products` lists the products with their code, description, unit and current price (S2-DEV-04). The Product tile and sidebar entry lead there.
 
 - **Who can open it.** Anyone holding at least one Product right (Add, Edit or Delete Product, or Add, Edit or Delete Price). There is no separate "view product" right. Everyone else gets the "no access" screen.
-- **Users** see active products only, read from the `product_current_price` view, without Status or Stamp. **Admins and Superadmins** read the `product` table with the Active, Inactive and All tabs, the shaded deleted rows and the Status and Stamp columns, exactly as on the customer list. Delete and Restore buttons come with S2-DEV-06, and Add and Edit with S2-DEV-05.
+- **Users** see active products only, read from the `product_current_price` view, without Status or Stamp. **Admins and Superadmins** read the `product` table with the Active, Inactive and All tabs, the shaded deleted rows and the Status and Stamp columns, exactly as on the customer list. Delete and Restore buttons come with S2-DEV-06.
 - **Current price.** The price that applies today in Philippine time, from the database function `price_as_of()` (S2-DBA-02). A future-dated price is ignored until its date, and a deleted price row is skipped. A product with no price yet shows a dash. Prices show two decimals with a thousands separator, for example `1,250.00`. The app never works out prices itself, so every screen and report agrees.
 - **Search.** The box matches the product code or description anywhere in the text, ignoring upper and lower case. `%`, `_` and `!` are searched as plain text. Only these two columns are searched, because they have the search indexes (S2-DBA-01).
 - **Filter.** The unit drop-down lists the units in use (`pc`, `ea`, `mtr`, `pkg`, `ltr`) and works together with the search.
 - **Sort and paging.** Click Code, Description, Unit or Current price to sort, and click again to reverse it. Products without a price always go last. 25 products per page, and the search, filter, tab and sort are kept between pages.
 - The expected counts for testing are in `SPRINT2_TEST_DATA_ASSUMPTIONS.md` (64 active, 1 inactive, 65 in all, and the search and unit counts).
+
+### Add and Edit Product (S2-DEV-05)
+
+- **Add Product** (right `products.add`) asks for the code, description and unit, all required. The code is 1 to 6 letters or digits and is saved in capitals. The description is up to 30 characters. The unit is chosen from `pc`, `ea`, `mtr`, `pkg` and `ltr`, the same list as the database rule (`unit_ck`, required since S2-DBA-03).
+- **Edit Product** (right `products.edit`) changes the description and unit. The code cannot be changed. Deleted products have no Edit button, and editing one through the API answers 404.
+- **No price on the form.** A new product has no price, so the list shows a dash until a price is added to its price history (Add Price, S2-DEV-07). The message after Add says so.
+- A code that is already taken is refused, whatever its case. So is a code that belongs to a deleted product, because the deleted row still holds it. That message changes to "restore it" once S2-DEV-06 adds Restore.
+- Each error appears under its box. The database stamps the row `ADD` or `EDIT` with the person's email and writes the `audit_log` entry. Saving without changing anything keeps the old stamp and writes nothing.
+- The buttons follow the rights, and the server checks the right again on every save. A person with only a price right can open the list but sees no Add or Edit button.
 
 ### Shared list pieces
 
@@ -171,6 +180,8 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `templates/partials/_status_tabs.html` | The Active / Inactive / All tabs with counts |
 | `templates/partials/_status_cells.html` | The Status and Stamp cells of one row |
 | `templates/partials/_pager.html` | Previous / Next paging |
+| `static/js/forms.js` | `HopeForms`: `callApi()`, `openModal()`, `submitForm()` with errors under each box, and the note shown after a save reloads the page. Load it before the screen's own script. |
+| `clean_text()` in `app/listing.py` | The check for one required text box: trimmed, not empty, no control characters, not too long |
 
 ## Email
 
@@ -314,6 +325,14 @@ The customer endpoints need a session and the right named in each row. They retu
 | `PATCH /api/customers/<custno>` | `custname`, `address`, `payterm` (Edit Customer) | 200 with `customer` | 400 with `errors` per field, 404 not found or deleted |
 | `DELETE /api/customers/<custno>` | none (Delete Customer) | 200 | 404 not found, 409 already deleted, 409 has active sales (with `detail` saying how many) |
 | `POST /api/customers/<custno>/restore` | none (Admin or Superadmin, and Delete Customer) | 200 | 404 not found, 409 already active |
+
+The product endpoints work the same way. `prodcode` must be 1 to 6 letters or digits.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/products/<prodcode>` | none (any Product right) | 200 with `product` | 404 not found or deleted |
+| `POST /api/products` | `prodcode`, `description`, `unit` (Add Product) | 201 with `product` | 400 with `errors` per field, 409 code in use or belongs to a deleted product |
+| `PATCH /api/products/<prodcode>` | `description`, `unit` (Edit Product) | 200 with `product` | 400 with `errors` per field, 404 not found or deleted |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
