@@ -1,0 +1,7 @@
+{# The Status and Stamp cells of one row, for Admins and Superadmins. Needs row.is_deleted, row.stamp and row.stamp_parts. #}
+<td>{% if row.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</td>
+<td class="stamp-cell">
+  {%- if row.stamp_parts -%}
+  <span class="stamp-action">{{ row.stamp_parts.action }}</span><span class="stamp-at">{{ row.stamp_parts.at }}</span><span class="stamp-by" title="{{ row.stamp_parts.by }}">{{ row.stamp_parts.by }}</span>
+  {%- else %}{{ row.stamp or '—' }}{% endif -%}
+</td>

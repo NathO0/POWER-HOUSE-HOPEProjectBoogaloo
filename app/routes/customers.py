@@ -3,7 +3,6 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 
 from app.audit import audit_name
 from app.customers import (
-    ADMIN_DEFAULT_STATUS,
     ALREADY_ACTIVE,
     ALREADY_DELETED,
     CUSTNO_RE,
@@ -17,9 +16,7 @@ from app.customers import (
     MAX_SEARCH,
     NOT_FOUND,
     PAY_TERMS,
-    SEE_DELETED_ROLES,
     SORT_COLUMNS,
-    STATUSES,
     clean_customer,
     create_customer,
     customer_page,
@@ -27,6 +24,7 @@ from app.customers import (
     set_customer_deleted,
     update_customer,
 )
+from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
 from app.permissions import has_right, module_required, right_required, roles_required
 from app.security import current_user, login_required
@@ -60,11 +58,7 @@ def customer_list():
 
     # Admins and Superadmins see deleted customers under the status tabs. Everyone
     # else only ever gets the active ones, whatever the address says.
-    see_deleted = user["role_code"] in SEE_DELETED_ROLES
-    default_status = ADMIN_DEFAULT_STATUS if see_deleted else "active"
-    status = request.args.get("status", default_status)
-    if not see_deleted or status not in STATUSES:
-        status = default_status
+    status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
 
     q = request.args.get("q", "").strip()[:MAX_SEARCH]
     sort = request.args.get("sort", DEFAULT_SORT)

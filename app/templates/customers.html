@@ -38,13 +38,7 @@
         {% if q or data.payterm %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
       </form>
 
-      {% if see_deleted %}
-      <nav class="status-tabs" aria-label="Customer status">
-        {% for key, label in [('active', 'Active'), ('inactive', 'Inactive'), ('all', 'All')] %}
-        <a class="status-tab" data-status="{{ key }}" href="{{ status_link(key) }}"{% if data.status == key %} aria-current="page"{% endif %}>{{ label }} <span class="status-count">{{ data.counts[key] }}</span></a>
-        {% endfor %}
-      </nav>
-      {% endif %}
+      {% if see_deleted %}{% set tabs_label = 'Customer status' %}{% include "partials/_status_tabs.html" %}{% endif %}
 
       <p class="list-summary" role="status">
         {% if data.total == 0 %}
@@ -79,14 +73,7 @@
               <td>{{ c.custname or '—' }}</td>
               <td>{{ c.address or '—' }}</td>
               <td>{{ c.payterm or '—' }}</td>
-              {% if see_deleted %}
-              <td>{% if c.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</td>
-              <td class="stamp-cell">
-                {%- if c.stamp_parts -%}
-                <span class="stamp-action">{{ c.stamp_parts.action }}</span><span class="stamp-at">{{ c.stamp_parts.at }}</span><span class="stamp-by" title="{{ c.stamp_parts.by }}">{{ c.stamp_parts.by }}</span>
-                {%- else %}{{ c.stamp or '—' }}{% endif -%}
-              </td>
-              {% endif %}
+              {% if see_deleted %}{% with row = c %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
               {% if can_edit or can_delete or can_restore %}
               <td class="row-actions actions-col">
                 {% if c.is_deleted %}
@@ -104,13 +91,7 @@
       </div>
       {% endif %}
 
-      {% if data.pages > 1 %}
-      <nav class="pager" aria-label="Pages">
-        {% if data.page > 1 %}<a class="btn btn-outline" rel="prev" href="{{ page_link(data.page - 1) }}">Previous</a>{% else %}<span class="pager-off">Previous</span>{% endif %}
-        <span>Page {{ data.page }} of {{ data.pages }}</span>
-        {% if data.page < data.pages %}<a class="btn btn-outline" rel="next" href="{{ page_link(data.page + 1) }}">Next</a>{% else %}<span class="pager-off">Next</span>{% endif %}
-      </nav>
-      {% endif %}
+      {% include "partials/_pager.html" %}
     </main>
   </div>
 </div>

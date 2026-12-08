@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Products | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'product' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <div class="list-head">
+        <h1>Products</h1>
+      </div>
+      <p class="lead">Search the products and filter them by unit. The price shown is the one that applies today.{% if see_deleted %} Deleted products stay on the Inactive tab.{% endif %}</p>
+
+      <form class="list-toolbar" method="get" action="{{ url_for('products.product_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search by code or description" aria-label="Search products" maxlength="100">
+        <select name="unit" aria-label="Unit">
+          <option value="">All units</option>
+          {% for u in data.units %}
+          <option value="{{ u }}"{% if u == data.unit %} selected{% endif %}>{{ u }} ({{ unit_names.get(u, u) }})</option>
+          {% endfor %}
+        </select>
+        {% if sort != 'prodcode' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if descending %}<input type="hidden" name="dir" value="desc">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if q or data.unit %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      {% if see_deleted %}{% set tabs_label = 'Product status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if q or data.unit %}No products match your search.{% elif data.status == 'inactive' %}There are no deleted products.{% else %}There are no products yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} products
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% for key, label in [('prodcode', 'Code'), ('description', 'Description'), ('unit', 'Unit'), ('price', 'Current price')] %}
+              <th scope="col"{% if key == 'price' %} class="num"{% endif %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}>
+                <a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>
+              </th>
+              {% endfor %}
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in data.rows %}
+            <tr data-prodcode="{{ p.prodcode }}"{% if see_deleted %} data-deleted="{{ 'yes' if p.is_deleted else 'no' }}"{% endif %}{% if p.is_deleted %} class="row-inactive"{% endif %}>
+              <td>{{ p.prodcode }}</td>
+              <td class="text-col">{{ p.description or '—' }}</td>
+              <td><abbr title="{{ unit_names.get(p.unit, p.unit) }}">{{ p.unit or '—' }}</abbr></td>
+              <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</td>
+              {% if see_deleted %}{% with row = p %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      {% include "partials/_pager.html" %}
+    </main>
+  </div>
+</div>
+{% endblock %}

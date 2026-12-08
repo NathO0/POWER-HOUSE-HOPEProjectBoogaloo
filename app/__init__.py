@@ -44,6 +44,9 @@ def create_app():
     from app.routes.customers import customers_bp
     app.register_blueprint(customers_bp)
 
+    from app.routes.products import products_bp
+    app.register_blueprint(products_bp)
+
     # One database connection per request, closed when the request ends (see app/db.py)
     from app.db import close_request_connection
     app.teardown_appcontext(close_request_connection)

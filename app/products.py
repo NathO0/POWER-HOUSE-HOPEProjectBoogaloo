@@ -1,0 +1,131 @@
+import re
+
+from app.db import get_connection
+from app.listing import STATUS_CONDITIONS, STATUSES, like_pattern, page_bounds, split_stamp
+
+PAGE_SIZE = 25
+MAX_SEARCH = 100
+DEFAULT_SORT = "prodcode"
+
+# The sizes of the product columns, and the units the table accepts (its unit_ck
+# rule, required since S2-DBA-03). Keep these in step with the database.
+MAX_PRODCODE = 6
+MAX_DESCRIPTION = 30
+UNITS = ("pc", "ea", "mtr", "pkg", "ltr")
+UNIT_NAMES = {"pc": "piece", "ea": "each", "mtr": "meter", "pkg": "package", "ltr": "liter"}
+PRODCODE_RE = re.compile(r"[A-Za-z0-9]{1,6}")
+
+# What each sort key orders by. Only these fixed pieces are ever put into the
+# SQL text, never anything taken from the request. Products without a price go
+# last in both directions.
+SORT_COLUMNS = {
+    "prodcode": "prodcode",
+    "description": "lower(description)",
+    "unit": "unit",
+    "price": "unitprice",
+}
+
+# Where the rows come from (S2-DBA-02). Everyone except Admins and Superadmins
+# reads product_current_price: active products only, with today's price. Admins
+# read the product table, so deleted products appear too, and the price comes
+# from price_as_of(), so every screen and report agrees on it.
+USER_SOURCE = "product_current_price"
+ADMIN_SOURCE = """(SELECT p.prodcode, p.description, p.unit, price_as_of(p.prodcode) AS unitprice,
+                          p.is_deleted, p.stamp
+                     FROM product p) AS product_list"""
+
+
+def product_page(term, unit, sort, descending, page, status="active", with_status=False, page_size=PAGE_SIZE):
+    """One page of the products that match the search, the unit filter and the status tab.
+
+    The search finds the term anywhere in the product code or description,
+    ignoring case (those two columns have search indexes, S2-DBA-01). status is
+    "active", "inactive" or "all". with_status is True only for the roles in
+    SEE_DELETED_ROLES: it adds is_deleted and stamp to each row and the number of
+    matches on each tab. Without it only "active" is used.
+
+    Each row has prodcode, description, unit and unitprice (today's price in
+    Philippine time, or None when the product has no price yet).
+
+    Returns a dict with rows, total (all matches on this tab), page and pages (the
+    page number is kept inside the real range), first and last (row numbers
+    shown), units (every unit in use, for the filter list), unit (the filter that
+    was applied. It is ignored if it is not one of units), status (the tab that
+    was used) and counts (matches per tab, or None without with_status).
+    """
+    if not with_status or status not in STATUSES:
+        status = "active"
+    source = ADMIN_SOURCE if with_status else USER_SOURCE
+    keep = STATUS_CONDITIONS[status] if with_status else "TRUE"
+    order = SORT_COLUMNS.get(sort, SORT_COLUMNS[DEFAULT_SORT])
+    direction = "DESC" if descending else "ASC"
+    columns = "prodcode, description, unit, unitprice" + (", is_deleted, stamp" if with_status else "")
+
+    conn = get_connection()
+    try:
+        # One connection and one transaction for all the queries
+        with conn, conn.cursor() as cur:
+            units_source = "product" if with_status else "product_active"
+            cur.execute(f"SELECT DISTINCT unit FROM {units_source} WHERE unit IS NOT NULL ORDER BY unit")
+            units = [r[0] for r in cur.fetchall()]
+            applied = unit if unit in units else None
+
+            # The search and the unit filter are the same on every tab
+            conditions, params = [], []
+            if term:
+                pattern = like_pattern(term)
+                conditions.append("(prodcode ILIKE %s ESCAPE '!' OR description ILIKE %s ESCAPE '!')")
+                params += [pattern, pattern]
+            if applied:
+                conditions.append("unit = %s")
+                params.append(applied)
+            where = " AND ".join(conditions) or "TRUE"
+
+            # Counting does not need the price, so it reads the plain tables
+            counts = None
+            if with_status:
+                cur.execute(
+                    f"""SELECT count(*) FILTER (WHERE NOT is_deleted), count(*) FILTER (WHERE is_deleted), count(*)
+                          FROM product
+                         WHERE {where}""",
+                    params,
+                )
+                counts = dict(zip(STATUSES, cur.fetchone()))
+                total = counts[status]
+            else:
+                cur.execute(f"SELECT count(*) FROM product_active WHERE {where}", params)
+                total = cur.fetchone()[0]
+            pages, page = page_bounds(total, page, page_size)
+
+            cur.execute(
+                f"""SELECT {columns}
+                      FROM {source}
+                     WHERE {keep} AND {where}
+                     ORDER BY {order} {direction} NULLS LAST, prodcode ASC
+                     LIMIT %s OFFSET %s""",
+                params + [page_size, (page - 1) * page_size],
+            )
+            rows = []
+            for r in cur.fetchall():
+                row = {"prodcode": r[0], "description": r[1], "unit": r[2], "unitprice": r[3]}
+                if with_status:
+                    row["is_deleted"] = r[4]
+                    row["stamp"] = r[5]
+                    row["stamp_parts"] = split_stamp(r[5])
+                rows.append(row)
+    finally:
+        conn.close()
+
+    first = (page - 1) * page_size + 1 if rows else 0
+    return {
+        "rows": rows,
+        "total": total,
+        "page": page,
+        "pages": pages,
+        "first": first,
+        "last": first + len(rows) - 1 if rows else 0,
+        "units": units,
+        "unit": applied,
+        "status": status,
+        "counts": counts,
+    }

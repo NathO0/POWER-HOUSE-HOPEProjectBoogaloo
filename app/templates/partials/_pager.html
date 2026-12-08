@@ -1,0 +1,8 @@
+{# Previous / Next paging. Needs data.page, data.pages and page_link(). #}
+{% if data.pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if data.page > 1 %}<a class="btn btn-outline" rel="prev" href="{{ page_link(data.page - 1) }}">Previous</a>{% else %}<span class="pager-off">Previous</span>{% endif %}
+  <span>Page {{ data.page }} of {{ data.pages }}</span>
+  {% if data.page < data.pages %}<a class="btn btn-outline" rel="next" href="{{ page_link(data.page + 1) }}">Next</a>{% else %}<span class="pager-off">Next</span>{% endif %}
+</nav>
+{% endif %}

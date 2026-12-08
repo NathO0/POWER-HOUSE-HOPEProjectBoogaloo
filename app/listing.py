@@ -1,0 +1,60 @@
+"""Helpers shared by the list screens (customers, products, and later HR and sales)."""
+import re
+
+# Deleted records (guide 3.3). Admins and Superadmins read the base table, so deleted
+# rows appear under the Active / Inactive / All tabs with their Status and Stamp.
+# Everyone else reads the *_active view and never sees a deleted row, its is_deleted
+# flag or its stamp.
+SEE_DELETED_ROLES = ("admin", "superadmin")
+STATUSES = ("active", "inactive", "all")
+ADMIN_DEFAULT_STATUS = "all"
+
+# Which rows each tab keeps. Only these fixed pieces are ever put into the SQL text.
+STATUS_CONDITIONS = {
+    "active": "NOT is_deleted",
+    "inactive": "is_deleted",
+    "all": "TRUE",
+}
+
+STAMP_RE = re.compile(r"^(ADD|EDIT|DELETE|RESTORE) (.+) (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)$")
+
+
+def like_pattern(term):
+    """A pattern for  LIKE ... ESCAPE '!'  that finds the term anywhere in a value.
+
+    The characters % _ and ! in the term are taken literally, so searching for
+    "50%" does not match everything.
+    """
+    escaped = term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return f"%{escaped}%"
+
+
+def split_stamp(stamp):
+    """Split a stamp such as  DELETE ana@hope.com 2026-12-08 10:48 AM  into its
+    action, who and when, so the screen can show it on short lines. Returns None
+    for anything shaped differently, and the screen then shows the stamp as it is."""
+    match = STAMP_RE.match(stamp or "")
+    if match is None:
+        return None
+    action, by, at = match.groups()
+    return {"action": action, "by": by, "at": at}
+
+
+def list_status(user_role, requested):
+    """The tab a list shows: (status, default_status, see_deleted).
+
+    Roles that cannot see deleted records always get "active", whatever the
+    address asks for. An unknown value falls back to the role's default tab.
+    """
+    see_deleted = user_role in SEE_DELETED_ROLES
+    default_status = ADMIN_DEFAULT_STATUS if see_deleted else "active"
+    status = requested or default_status
+    if not see_deleted or status not in STATUSES:
+        status = default_status
+    return status, default_status, see_deleted
+
+
+def page_bounds(total, page, page_size):
+    """(pages, page): the number of pages, and the page number kept inside 1..pages."""
+    pages = max(1, -(-total // page_size))
+    return pages, min(max(page, 1), pages)

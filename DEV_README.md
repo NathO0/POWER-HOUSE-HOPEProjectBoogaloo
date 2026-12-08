@@ -115,7 +115,7 @@ The "User Management" link on `/home`, which opens `/users`, is for admins and s
 
 - **Who sees which module.** A module appears when the person holds at least one right in it, so it follows the rights set in the Rights dialog. Each tile says how much they hold, for example "2 of 3 actions". Superadmins hold every right, so they see all five modules with every action.
 - **User Management** is in the sidebar and as a tile for admins and superadmins only. That depends on the role, not on rights.
-- **Module pages.** `/modules/product`, `/modules/hr`, `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer already has its real screen at `/customers`, and `/modules/customer` sends people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
+- **Module pages.** `/modules/hr`, `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer and Product already have their real screens at `/customers` and `/products`, and `/modules/customer` and `/modules/product` send people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
 - **The server checks it.** Without a right in a module, `/modules/<module>` answers 403 even if the address is typed by hand, and an unknown module answers 404. A 403 on a page shows a friendly "no access" screen, and a 403 on an `/api/` address returns JSON.
 - **One rule, three places.** `app/navigation.py` decides which modules a person may open. The sidebar, the tiles and the server check all use it, so they cannot disagree. A change in rights shows on the next page load.
 - `GET /api/me/rights` lists what the signed-in person may do, for screens and tests that need it.
@@ -148,6 +148,29 @@ Deleting a customer is a soft delete: the row stays in the database with `is_del
 - The tabs, search, pay-terms filter and sort all work together, and the tab is kept when you search, sort or change page. The counts on the tabs follow the search and filter. A `?status=` value is ignored for Users, so they cannot reach deleted rows by editing the address.
 - On narrow screens the table scrolls sideways inside its box and the Actions column stays pinned on the right, so the buttons are always in reach. On phones the buttons stack.
 - `SPRINT2_TEST_DATA_ASSUMPTIONS.md` lists the records to test with: `D0004` is the deleted one, `C0001` has 3 sales, `C0015` has 1, and `D0001` to `D0003` and `D0005` can be deleted.
+
+## Products
+
+`/products` lists the products with their code, description, unit and current price (S2-DEV-04). The Product tile and sidebar entry lead there.
+
+- **Who can open it.** Anyone holding at least one Product right (Add, Edit or Delete Product, or Add, Edit or Delete Price). There is no separate "view product" right. Everyone else gets the "no access" screen.
+- **Users** see active products only, read from the `product_current_price` view, without Status or Stamp. **Admins and Superadmins** read the `product` table with the Active, Inactive and All tabs, the shaded deleted rows and the Status and Stamp columns, exactly as on the customer list. Delete and Restore buttons come with S2-DEV-06, and Add and Edit with S2-DEV-05.
+- **Current price.** The price that applies today in Philippine time, from the database function `price_as_of()` (S2-DBA-02). A future-dated price is ignored until its date, and a deleted price row is skipped. A product with no price yet shows a dash. Prices show two decimals with a thousands separator, for example `1,250.00`. The app never works out prices itself, so every screen and report agrees.
+- **Search.** The box matches the product code or description anywhere in the text, ignoring upper and lower case. `%`, `_` and `!` are searched as plain text. Only these two columns are searched, because they have the search indexes (S2-DBA-01).
+- **Filter.** The unit drop-down lists the units in use (`pc`, `ea`, `mtr`, `pkg`, `ltr`) and works together with the search.
+- **Sort and paging.** Click Code, Description, Unit or Current price to sort, and click again to reverse it. Products without a price always go last. 25 products per page, and the search, filter, tab and sort are kept between pages.
+- The expected counts for testing are in `SPRINT2_TEST_DATA_ASSUMPTIONS.md` (64 active, 1 inactive, 65 in all, and the search and unit counts).
+
+### Shared list pieces
+
+The customer and product lists share these, so the HR and sales lists in later sprints can reuse them:
+
+| File | What it holds |
+|---|---|
+| `app/listing.py` | `like_pattern()` for searches, `list_status()` for the tab a role may see, `page_bounds()`, `split_stamp()`, and the guide 3.3 settings (`SEE_DELETED_ROLES`, `ADMIN_DEFAULT_STATUS`) |
+| `templates/partials/_status_tabs.html` | The Active / Inactive / All tabs with counts |
+| `templates/partials/_status_cells.html` | The Status and Stamp cells of one row |
+| `templates/partials/_pager.html` | Previous / Next paging |
 
 ## Email
 
@@ -353,7 +376,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (Product, Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

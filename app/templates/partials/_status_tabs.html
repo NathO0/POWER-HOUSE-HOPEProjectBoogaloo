@@ -1,0 +1,6 @@
+{# Active / Inactive / All tabs with counts (guide 3.3). Needs data.status, data.counts, status_link() and tabs_label. #}
+<nav class="status-tabs" aria-label="{{ tabs_label }}">
+  {% for key, label in [('active', 'Active'), ('inactive', 'Inactive'), ('all', 'All')] %}
+  <a class="status-tab" data-status="{{ key }}" href="{{ status_link(key) }}"{% if data.status == key %} aria-current="page"{% endif %}>{{ label }} <span class="status-count">{{ data.counts[key] }}</span></a>
+  {% endfor %}
+</nav>

@@ -49,6 +49,9 @@
   .status-tab[aria-current="page"] .status-count { background: rgba(255, 255, 255, 0.22); }
   /* Opaque shades, so the sticky Actions cell hides what scrolls under it */
   .data-table tr.row-inactive td { background: #f0eae6; color: var(--muted, #55625d); }
+  .data-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .data-table td.num { white-space: nowrap; }
+  .data-table abbr { text-decoration: none; cursor: help; }
   .stamp-cell { font-size: 0.78rem; line-height: 1.35; color: var(--muted, #55625d); }
   .stamp-cell span { display: block; }
   .stamp-action { font-weight: 600; letter-spacing: 0.03em; }
@@ -63,6 +66,9 @@
   }
   @media (max-width: 40rem) {
     /* Phones: the buttons stack so the pinned column stays narrow, and the three tabs share one row */
+    .data-table th, .data-table td { padding-left: 0.4rem; padding-right: 0.4rem; }
+    .data-table th { white-space: normal; }
+    .data-table .text-col { overflow-wrap: anywhere; }  /* a long word such as CyberpowerPC may break rather than widen the table */
     .row-actions .btn { display: block; width: 100%; }
     .row-actions .btn + .btn { margin: 0.4rem 0 0; }
     .status-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }

@@ -3,6 +3,7 @@ import re
 from psycopg2 import errors
 
 from app.db import get_connection
+from app.listing import STATUSES, like_pattern, page_bounds, split_stamp
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -35,45 +36,13 @@ SORT_COLUMNS = {
     "payterm": "payterm",
 }
 
-# Deleted customers (guide 3.3). Admins and Superadmins read the customer table,
-# so deleted rows appear under the Active / Inactive / All tabs with their Status
-# and Stamp. Everyone else reads customer_active and never sees a deleted row,
-# its is_deleted flag or its stamp.
-SEE_DELETED_ROLES = ("admin", "superadmin")
-STATUSES = ("active", "inactive", "all")
-ADMIN_DEFAULT_STATUS = "all"
-
-# Where each tab reads from, and which of those rows it keeps. Only these fixed
-# pieces are ever put into the SQL text.
+# Deleted customers (guide 3.3, see app/listing.py). Where each tab reads from,
+# and which of those rows it keeps. Only these fixed pieces are ever put into the SQL text.
 STATUS_SOURCES = {
     "active": ("customer_active", "TRUE"),
     "inactive": ("customer", "is_deleted"),
     "all": ("customer", "TRUE"),
 }
-
-
-STAMP_RE = re.compile(r"^(ADD|EDIT|DELETE|RESTORE) (.+) (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)$")
-
-
-def split_stamp(stamp):
-    """Split a stamp such as  DELETE ana@hope.com 2026-12-08 10:48 AM  into its
-    action, who and when, so the screen can show it on short lines. Returns None
-    for anything shaped differently, and the screen then shows the stamp as it is."""
-    match = STAMP_RE.match(stamp or "")
-    if match is None:
-        return None
-    action, by, at = match.groups()
-    return {"action": action, "by": by, "at": at}
-
-
-def like_pattern(term):
-    """A pattern for  LIKE ... ESCAPE '!'  that finds the term anywhere in a value.
-
-    The characters % _ and ! in the term are taken literally, so searching for
-    "50%" does not match everything.
-    """
-    escaped = term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-    return f"%{escaped}%"
 
 
 def customer_page(term, payterm, sort, descending, page, status="active", with_status=False, page_size=PAGE_SIZE):
@@ -132,8 +101,7 @@ def customer_page(term, payterm, sort, descending, page, status="active", with_s
             else:
                 cur.execute(f"SELECT count(*) FROM customer_active WHERE {where}", params)
                 total = cur.fetchone()[0]
-            pages = max(1, -(-total // page_size))
-            page = min(max(page, 1), pages)
+            pages, page = page_bounds(total, page, page_size)
 
             cur.execute(
                 f"""SELECT {columns}
