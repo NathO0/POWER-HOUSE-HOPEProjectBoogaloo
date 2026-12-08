@@ -65,7 +65,7 @@
           <tbody>
             {% for s in data.rows %}
             <tr data-transno="{{ s.transno }}" data-total="{{ s.total_amount if s.total_amount is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if s.is_deleted else 'no' }}"{% endif %}{% if s.is_deleted %} class="row-inactive"{% endif %}>
-              <td>{{ s.transno }}<span class="sub-line phone-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span></td>
+              <td><a href="{{ url_for('sales.sale_view', transno=s.transno) }}">{{ s.transno }}</a><span class="sub-line phone-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span></td>
               <td class="date-cell phone-hide">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</td>
               <td class="text-col">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line phone-only">by {{ s.salesperson or '—' }}</span></td>
               <td class="text-col phone-hide">{{ s.salesperson or '—' }}<span class="sub-line">{{ s.empno or '' }}</span></td>
@@ -88,7 +88,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newSaleTitle">
     <button class="close" data-close aria-label="Close">&times;</button>
     <h2 id="newSaleTitle">New Sale</h2>
-    <p class="sub">This creates the sale's header. Its items are added after saving.</p>
+    <p class="sub">This creates the sale's header. Its page opens next, to add the items.</p>
     <form>
       <div class="field">
         <label for="saleNumber">Transaction number</label>

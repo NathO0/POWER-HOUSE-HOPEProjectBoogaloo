@@ -371,11 +371,26 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **Search** matches the transaction number, the customer's number or name, or the salesperson's number or name. **From** and **To** narrow it to a period (both days included; a reversed range is read the right way round). **Sort** by transaction, date, customer, salesperson or total.
 - **Admins and Superadmins** get the Active / Inactive / All tabs. A deleted sale shows without a total, because its lines no longer count.
 - On phones the date sits under the transaction number, the salesperson under the customer ("by Don King") and the item count under the total, so the total always shows.
-- **New Sale** (`sales.add`) creates the sale's header: the sale date (today or earlier, never in the future), the customer and the salesperson. Its items are added after saving (S4-DEV-02).
+- **New Sale** (`sales.add`) creates the sale's header: the sale date (today or earlier, never in the future), the customer and the salesperson. Saving opens the new sale's page, where its items are added (S4-DEV-02).
   - **The transaction number is given automatically**: `TR` and six digits, one more than the highest number used so far, deleted sales included, so a number is never given twice. The dialog shows the next number, and the server fixes it when the sale is saved. Saves at the same moment take turns (a lock), so two never get the same number. Numbers in any other form (a test row such as `TEST9999`) are not counted.
   - **Customer**: active customers only. **Salesperson**: only employees who work here on the sale date, hired on or before it and not yet left. The list changes with the date, and the server checks again. This is the other half of the S3-DEV-05 rule: a separation date can never fall before that person's last sale.
   - The customer and the salesperson are locked while the sale is saved, so neither can be deleted, and the salesperson's separation date cannot move, at the same moment.
 - **Not in any Sprint 4 task yet: Edit Sale and Delete Sale** (`sales.edit`, `sales.delete`). Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over).
+
+### Sale page and items (S4-DEV-02)
+
+- **Each sale has its own page**, `/sales/<transno>` (for example `/sales/TR000001`). The transaction numbers in the list link to it, and New Sale opens it right after saving. Any Sales right opens it and shows the sale's header: date, customer and pay term, salesperson, number of items and total. Users cannot open a deleted sale (404). Admins and Superadmins can, read-only, with its status and stamp.
+- **The items need View Sale Details** (`sales.detailView`). Without it the page says so and shows no item and no unit price. The total stays, as on the list.
+- **The table** gives each item's product (code and description), quantity, unit price and amount, and the total under it. On phones the quantity and unit price move under the amount ("10 pc at 8.37"), so the table fits a 360 px screen. Admins also see deleted items, shaded and listed last, with their status and stamp (on phones, an "Inactive" label under the product).
+- **The unit price is never stored, and no amount is worked out in Python.** A line holds only the product and the quantity. Its price is `price_as_of(prodcode, salesdate)`, the product's price on the sale's date, and every amount and total on the page comes from the DB Admin's `salesdetail_amounts` and `sales_totals` views (S4-DBA-01), so the page, the list and the reports always agree. For example AM0003 is 20.43 on TR000001 (2010-06-27), though it costs 21.45 today. Price history already refuses changes that would reprice a sale (S2-DEV-07), so these amounts stay as sold.
+- **Add Item** (`sales.detailAdd`): choose a product and type the quantity. The dialog fills in the unit price on the sale's date and shows the amount as you type. The server checks everything again. Only active products are listed. A product without a price on the sale's date is listed but cannot be chosen ("no price on this date"): add its price in Price history first. A product already on the sale cannot be chosen either: edit that item's quantity instead.
+- **Edit Item** (`sales.detailEdit`) changes the quantity only. To sell another product, delete the item and add one. Saving the same quantity changes nothing, so it leaves no stamp or audit entry.
+- **Delete Item** (`sales.detailDelete`) soft-deletes the line, and the totals stop counting it. **Restore** (Admin or Superadmin, with Delete Sale Detail) brings it back, checked like a new item: the product must be active and still have a price on the sale's date. A sale cannot hold the same product twice, deleted lines included (the table's primary key), so adding a product whose deleted line is still there says to restore that line, or who can.
+- **Quantity**: more than 0, at most 2 decimals and at most 99,999,999.99. Products counted per piece, each or package (`pc`, `ea`, `pkg`) take whole numbers only. Metres and litres (`mtr`, `ltr`) take decimals. A thousands separator is fine (1,000).
+- **No item, and no sale, may total more than 9,999,999,999.99.** The views hold amounts as `numeric(12,2)`, and one bigger number would make them fail, which would break the sales list and every report for everyone. Add, Edit and Restore all check it.
+- **Locks.** Changes to one sale's items take turns (the sale row is locked), so two people cannot add the same product, or push the total over the limit, at the same moment. Adding, editing and restoring an item also lock the product, as Price history does, so a price cannot change for the sale's date while an item is being saved, and Price history's "used by sales" check always sees every item.
+- A deleted sale's items cannot change.
+- **Rights dialog**: Add, Edit and Delete Sale Detail do nothing without View Sale Details, and the dialog warns when they are given without it, as it does for the job history rights.
 
 ## Email
 
@@ -570,6 +585,11 @@ The sales endpoints need a session and the right named in each row, like the oth
 | Endpoint | Body | Success | Errors |
 |---|---|---|---|
 | `POST /api/sales` | `salesdate`, `custno`, `empno` (Add Sale) | 201 with `sale` (`transno`, the number it was given) | 400 with `errors` per field (a future date, a customer or employee not active, a salesperson not employed on the date), 409 when TR999999 is taken |
+| `GET /api/sales/<transno>/items/<prodcode>` | none (View Sale Details) | 200 with `item` (`description`, `unit`, and `quantity`, `unitprice`, `amount` as text with 2 decimals) | 404 not found, deleted, or on a deleted sale |
+| `POST /api/sales/<transno>/items` | `prodcode`, `quantity` (Add Sale Detail) | 201 with `item` | 400 with `errors` per field (a product not active or without a price on the sale's date, a bad quantity, a fraction of a piece, more than 9,999,999,999.99), 404 sale not found, 409 product already on the sale or a deleted line for it, 409 sale deleted |
+| `PATCH /api/sales/<transno>/items/<prodcode>` | `quantity` (Edit Sale Detail) | 200 with `item` | 400 with `errors`, 404, 409 sale deleted |
+| `DELETE /api/sales/<transno>/items/<prodcode>` | none (Delete Sale Detail) | 200 | 404, 409 already deleted, 409 sale deleted (with `detail`) |
+| `POST /api/sales/<transno>/items/<prodcode>/restore` | none (Admin or Superadmin, and Delete Sale Detail) | 200 | 404, 409 already active, or refused with `detail` (product deleted, no price on the sale's date any more, more than 9,999,999,999.99, sale deleted) |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
@@ -594,6 +614,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
 | `app/employees.py`, `app/jobhistory.py`, `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | employees, job history, departments and jobs: the Human Resources screens |
 | `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
+| `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -640,6 +661,7 @@ Each screen has one table that says which right each action needs, and both the 
 | Employees | `RIGHTS` in `app/employees.py` | `hr.empAdd` | `hr.empEdit` | `hr.empDelete` |
 | Job history (opening it: `hr.jhView`) | `RIGHTS` in `app/jobhistory.py` | `hr.jhAdd` | `hr.jhEdit` | `hr.jhDelete` |
 | Sales | `RIGHTS` in `app/sales.py` | `sales.add` | not built yet | not built yet |
+| Sale items (seeing them: `sales.detailView`) | `RIGHTS` in `app/saleitems.py` | `sales.detailAdd` | `sales.detailEdit` | `sales.detailDelete` |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (a screen still being built) is simply off.
@@ -651,7 +673,7 @@ Each screen has one table that says which right each action needs, and both the 
 - a route that changes data (POST, PUT, PATCH, DELETE) checks no role or right, apart from the sign-in and password routes, which are public on purpose,
 - a route checks a right that is not in the `permission` table,
 - a right in a built screen's `RIGHTS` table is not checked by any route,
-- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr` and their `/api/` addresses) checks a right from another module,
+- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr`, `/sales` and their `/api/` addresses) checks a right from another module,
 - a route marked `@shows_salary` does not check View Job History (S3-DEV-08).
 
 It also lists the routes that show salaries, and the rights no screen uses yet, which doubles as a list of the screens still to build.

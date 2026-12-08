@@ -1,11 +1,8 @@
 (function () {
   // callApi, openModal, submitForm and the notes live in forms.js
-  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote } = window.HopeForms;
+  const { callApi, openModal, clearErrors, submitForm, leaveNote } = window.HopeForms;
   const modal = document.getElementById("newSaleModal");
   const button = document.getElementById("newSaleButton");
-
-  // A note left by the save that reloaded the page
-  showLeftNote("saleNote", document.getElementById("listNote"));
   if (!modal || !button) return;
 
   const form = modal.querySelector("form");
@@ -47,9 +44,9 @@
       (data) => callApi("/api/sales", "POST", data),
       (result) => {
         const sale = result.sale;
-        leaveNote("saleNote", "Sale " + sale.transno + " created.");
-        // Show the new sale: search for its number
-        window.location.href = "/sales?q=" + encodeURIComponent(sale.transno);
+        leaveNote("itemNote", "Sale " + sale.transno + " created. Add its items next.");
+        // Open the new sale's page, where its items are added (S4-DEV-02)
+        window.location.href = "/sales/" + encodeURIComponent(sale.transno);
       }
     );
   });

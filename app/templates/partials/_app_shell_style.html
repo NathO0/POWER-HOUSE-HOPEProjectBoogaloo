@@ -63,6 +63,12 @@
   .link-button { padding: 0.25rem 0.1rem; border: 0; background: none; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--teal, #0d5c4f); text-decoration: underline; cursor: pointer; }
   .link-button:focus-visible { outline: 2px solid var(--teal, #0d5c4f); outline-offset: 2px; }
   .field-help { margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--muted, #55625d); }
+  /* A value worked out for the person, such as the unit price of a sale item (S4-DEV-02) */
+  .field-label { display: block; font-size: 0.85rem; font-weight: 500; margin-bottom: 6px; }
+  .field-value { display: block; padding: 11px 0; font-variant-numeric: tabular-nums; }
+  .amount-preview { display: flex; justify-content: space-between; margin: 0 0 1rem; padding: 0.6rem 0.8rem; border-radius: 8px; background: rgba(128, 128, 128, 0.1); font-variant-numeric: tabular-nums; }
+  .amount-preview output { font-weight: 700; }
+  .data-table tfoot .total-row th, .data-table tfoot .total-row td { border-top: 2px solid rgba(128, 128, 128, 0.35); border-bottom: 0; font-weight: 600; }
   .field label .optional { font-weight: 400; color: var(--muted, #55625d); }
   .confirm-hint { margin-top: 0.5rem; }
   .field select:focus { outline: none; border-color: var(--teal, #0d5c4f); box-shadow: 0 0 0 3px var(--mint, #d8ece6); }
@@ -142,7 +148,13 @@
   .tl-delta { margin-left: 0.25rem; font-weight: 600; }
   .tl-up { color: #1d6b3f; }
   .tl-down { color: #b42318; }
-  @media (max-width: 40rem) { .profile-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.9rem 1rem; } }  /* phones: two facts per row */
+  @media (max-width: 40rem) {
+    .profile-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.9rem 1rem; }  /* phones: two facts per row */
+    .profile-facts .fact-wide { grid-column: 1 / -1; }  /* a long fact, such as a stamp with an email address, takes the whole row */
+  }
+  .date-text { white-space: nowrap; }  /* a date never breaks at its hyphens, in text as in tables */
+  .item-stamp { margin-top: 0.35rem; }  /* the stamp under a sale item's status (S4-DEV-02) */
+  .item-status { margin-top: 0.35rem; }
   .product-card, .record-card { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; align-items: center; margin: 1rem 0 0.25rem; padding: 0.9rem 1.1rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
   .product-card.is-deleted, .record-card.is-deleted { background: #f0eae6; }
   .card-label { display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }

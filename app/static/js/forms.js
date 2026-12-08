@@ -89,9 +89,10 @@ window.HopeForms = (function () {
   // Buttons carry data-delete or data-restore with the record's key, and data-name.
   // A key of two parts is written with a slash ("DM0007/2026-07-01"), which becomes
   // two parts of the address. data-label, when present, is how the dialog names the record.
-  // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote"), and
-  // afterChange(deleting), which runs after a successful change instead of reloading the page
-  function wireDeleteRestore({ modal, noun, api, noteKey, afterChange }) {
+  // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote"),
+  // afterChange(deleting), which runs after a successful change instead of reloading the page, and
+  // deleteText(label, canRestore), the dialog's words for a delete when the usual ones do not fit
+  function wireDeleteRestore({ modal, noun, api, noteKey, afterChange, deleteText }) {
     if (!modal) return;
     const title = modal.querySelector("[data-confirm-title]");
     const text = modal.querySelector("[data-confirm-text]");
@@ -109,9 +110,10 @@ window.HopeForms = (function () {
       pending = { deleting, key, noteName: givenLabel || key };
       if (deleting) {
         title.textContent = "Delete " + lower + "?";
-        text.textContent =
-          noun + " " + label + " will be removed from the active list. " +
-          (canRestore ? "It stays on the Inactive tab, where you can restore it." : "Only an admin can restore it.");
+        text.textContent = deleteText
+          ? deleteText(label, canRestore)
+          : noun + " " + label + " will be removed from the active list. " +
+            (canRestore ? "It stays on the Inactive tab, where you can restore it." : "Only an admin can restore it.");
         confirmButton.textContent = "Delete";
         confirmButton.className = "btn btn-danger";
       } else {

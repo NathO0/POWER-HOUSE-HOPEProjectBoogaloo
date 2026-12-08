@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Sale {{ sale.transno }} | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'sales' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main" data-sale="{{ sale.transno }}">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('sales.sale_list') }}">Sales</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ sale.transno }}</span>
+      </nav>
+
+      <div class="list-head">
+        <div>
+          <h1>Sale {{ sale.transno }}</h1>
+          <p class="sub-head">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }} · {{ sale.custname or sale.custno or '—' }}</p>
+        </div>
+        <div class="head-actions">
+          {% if can_add %}<button type="button" class="btn btn-solid" id="addItemButton">Add Item</button>{% endif %}
+        </div>
+      </div>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      <section class="profile-card{% if sale.is_deleted %} is-deleted{% endif %}" aria-label="Sale details">
+        <dl class="profile-facts">
+          <div><dt>Sale date</dt><dd><span class="date-text">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }}</span></dd></div>
+          <div><dt>Customer</dt><dd>{{ sale.custname or '—' }}<span class="cell-sub">{{ sale.custno }}{% if sale.payterm %} · pays {{ sale.payterm }}{% endif %}</span></dd></div>
+          <div><dt>Salesperson</dt><dd>{{ sale.salesperson or '—' }}<span class="cell-sub">{{ sale.empno }}</span></dd></div>
+          <div><dt>Items</dt><dd data-line-count>{{ sale.line_count if sale.line_count is not none else '—' }}</dd></div>
+          <div><dt>Total</dt><dd><strong data-sale-total>{{ amount_text(sale.total_amount) }}</strong></dd></div>
+          {% if see_deleted %}
+          <div><dt>Status</dt><dd>{% if sale.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</dd></div>
+          <div class="fact-wide"><dt>Last change</dt><dd class="cell-sub">{% if sale.stamp_parts %}{{ sale.stamp_parts.action }} {{ sale.stamp_parts.by }}<br>{{ sale.stamp_parts.at }}{% else %}{{ sale.stamp or '—' }}{% endif %}</dd></div>
+          {% endif %}
+        </dl>
+      </section>
+
+      <section aria-labelledby="itemsTitle">
+        <div class="section-head"><h2 id="itemsTitle">Items</h2></div>
+        {% if not can_view_items %}
+        <p class="lead" data-items-hidden>The items of a sale and their prices are shown only with the View Sale Details right.</p>
+        {% else %}
+        <p class="lead">Each item is priced at the product's price on the sale's date (<span class="date-text">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }}</span>), from Price history. Price history refuses changes that would reprice a sale, so these amounts stay as sold.</p>
+        {% if not items %}
+        <p class="list-summary" data-items-empty>No items yet.{% if can_add %} Add the first one with Add Item.{% endif %}</p>
+        {% else %}
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Product</th>
+                {# On phones the quantity and unit price move under the amount, and the status under the product #}
+                <th scope="col" class="num phone-hide">Quantity</th>
+                <th scope="col" class="num phone-hide">Unit price</th>
+                <th scope="col" class="num">Amount</th>
+                {% if see_deleted %}<th scope="col" class="phone-hide">Status</th>{% endif %}
+                {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for i in items %}
+              {% set label = i.prodcode ~ ' (' ~ (i.description or i.prodcode) ~ ')' %}
+              <tr data-prodcode="{{ i.prodcode }}" data-quantity="{{ i.quantity }}" data-price="{{ i.unitprice if i.unitprice is not none else '' }}" data-amount="{{ i.amount if i.amount is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if i.is_deleted else 'no' }}"{% endif %}{% if i.is_deleted %} class="row-inactive"{% endif %}>
+                <td class="text-col">{{ i.prodcode }}<span class="sub-line">{{ i.description or '' }}</span>{% if i.is_deleted %}<span class="phone-only item-status"><span class="chip chip-off">Inactive</span></span>{% endif %}</td>
+                <td class="num phone-hide">{{ quantity_text(i.quantity, i.unit) }} <abbr title="{{ i.unit }}">{{ i.unit }}</abbr></td>
+                <td class="num phone-hide">{{ amount_text(i.unitprice) }}</td>
+                <td class="num">{{ amount_text(i.amount) }}<span class="sub-line phone-only">{{ quantity_text(i.quantity, i.unit) }} {{ i.unit }} at {{ amount_text(i.unitprice) }}</span></td>
+                {% if see_deleted %}
+                {# The status with its stamp under it, in one column, so the table fits a tablet #}
+                <td class="phone-hide">{% if i.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}
+                  <div class="stamp-cell item-stamp">{% if i.stamp_parts %}<span class="stamp-action">{{ i.stamp_parts.action }}</span><span class="stamp-at">{{ i.stamp_parts.at }}</span><span class="stamp-by" title="{{ i.stamp_parts.by }}">{{ i.stamp_parts.by }}</span>{% else %}{{ i.stamp or '—' }}{% endif %}</div>
+                </td>
+                {% endif %}
+                {% if can_edit or can_delete or can_restore %}
+                <td class="row-actions actions-col">
+                  {% if i.is_deleted %}
+                    {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ i.prodcode }}" data-label="{{ label }}">Restore</button>{% endif %}
+                  {% else %}
+                    {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ i.prodcode }}" aria-label="Edit {{ label }}">Edit</button>{% endif %}
+                    {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ i.prodcode }}" data-label="{{ label }}" aria-label="Delete {{ label }}">Delete</button>{% endif %}
+                  {% endif %}
+                </td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr class="total-row">
+                <th scope="row">Total</th>
+                <td class="num phone-hide">{{ sale.line_count if sale.line_count is not none else '—' }} item{{ 's' if sale.line_count != 1 }}</td>
+                <td class="phone-hide"></td>
+                <td class="num"><strong>{{ amount_text(sale.total_amount) }}</strong></td>
+                {% if see_deleted %}<td class="phone-hide"></td>{% endif %}
+                {% if can_edit or can_delete or can_restore %}<td class="actions-col"></td>{% endif %}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {% endif %}
+        {% endif %}
+      </section>
+    </main>
+  </div>
+</div>
+
+{% if can_add %}
+<div class="overlay" id="addItemModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addItemTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addItemTitle">Add Item</h2>
+    <p class="sub">The unit price is the product's price on the sale's date ({{ sale.salesdate.isoformat() }}). A product without a price on that date cannot be sold here until Price history has one.</p>
+    <form>
+      <div class="field">
+        <label for="addItemProduct">Product</label>
+        <select id="addItemProduct" name="prodcode" required>
+          <option value="">Choose the product</option>
+          {% for p in products %}
+          <option value="{{ p.code }}" data-unit="{{ p.unit }}" data-price="{{ p.price if p.price is not none else '' }}"{% if p.price is none or p.code in on_sale %} disabled{% endif %}>{{ p.code }} · {{ p.description }}{% if p.code in on_sale %}{{ ' (deleted item on this sale)' if on_sale[p.code] else ' (already on this sale)' }}{% elif p.price is none %} (no price on this date){% else %} · {{ amount_text(p.price) }} per {{ p.unit }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        <p class="field-error" data-error-for="prodcode" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="addItemQuantity">Quantity</label>
+          <input type="text" id="addItemQuantity" name="quantity" inputmode="decimal" autocomplete="off" maxlength="14" required aria-describedby="addItemUnitHelp">
+          <p class="field-help" id="addItemUnitHelp" data-unit-help></p>
+          <p class="field-error" data-error-for="quantity" hidden></p>
+        </div>
+        <div class="field">
+          <span class="field-label">Unit price</span>
+          <output class="field-value" data-price-out>—</output>
+        </div>
+      </div>
+      <p class="amount-preview">Amount <output data-amount-out>—</output></p>
+      <button type="submit" class="btn btn-solid btn-full">Add Item</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editItemModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editItemTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editItemTitle">Edit Item</h2>
+    <p class="sub">Only the quantity can change. To sell another product, delete this item and add one.</p>
+    <form>
+      <div class="field">
+        <label for="editItemProduct">Product</label>
+        <input type="text" id="editItemProduct" disabled>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="editItemQuantity">Quantity</label>
+          <input type="text" id="editItemQuantity" name="quantity" inputmode="decimal" autocomplete="off" maxlength="14" required aria-describedby="editItemUnitHelp">
+          <p class="field-help" id="editItemUnitHelp" data-unit-help></p>
+          <p class="field-error" data-error-for="quantity" hidden></p>
+        </div>
+        <div class="field">
+          <span class="field-label">Unit price</span>
+          <output class="field-value" data-price-out>—</output>
+        </div>
+      </div>
+      <p class="amount-preview">Amount <output data-amount-out>—</output></p>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmItem' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
+<script id="wholeUnits" type="application/json">{{ whole_units | tojson }}</script>
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/saleitems.js') }}"></script>
+{% endif %}
+{% endblock %}

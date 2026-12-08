@@ -261,10 +261,14 @@
   // ---- Rights dialog: five modules, a box per action, a box per module, All and None ----
 
   // What a right does that its name does not say (S3-DEV-08: salary is shown only with View Job History)
-  const RIGHT_HINTS = { "hr.jhView": "The only right that shows salaries" };
+  const RIGHT_HINTS = { "hr.jhView": "The only right that shows salaries", "sales.detailView": "Shows each sale's items and prices" };
   // Rights that can only be used together with another one: the job history screen needs
-  // View Job History, so Add, Edit and Delete Job History do nothing without it
-  const NEEDS = { "hr.jhAdd": "hr.jhView", "hr.jhEdit": "hr.jhView", "hr.jhDelete": "hr.jhView" };
+  // View Job History, and a sale's items need View Sale Details, so the rights that change
+  // them do nothing without it
+  const NEEDS = {
+    "hr.jhAdd": "hr.jhView", "hr.jhEdit": "hr.jhView", "hr.jhDelete": "hr.jhView",
+    "sales.detailAdd": "sales.detailView", "sales.detailEdit": "sales.detailView", "sales.detailDelete": "sales.detailView",
+  };
 
   function rightsBoxes() {
     return Array.from(rightsBody.querySelectorAll("input[data-perm]"));

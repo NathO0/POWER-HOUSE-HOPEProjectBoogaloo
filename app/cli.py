@@ -39,10 +39,10 @@ MODULE_PATHS = {
 def screen_rights():
     """Every right that a built screen's RIGHTS table names. Each must be checked by
     some route. Add a screen's module here when it is built."""
-    from app import customers, departments, employees, jobhistory, jobs, prices, products, sales
+    from app import customers, departments, employees, jobhistory, jobs, prices, products, saleitems, sales
 
     tables = [customers.RIGHTS, products.RIGHTS, prices.RIGHTS, departments.RIGHTS, jobs.RIGHTS, employees.RIGHTS,
-              jobhistory.RIGHTS, sales.RIGHTS]
+              jobhistory.RIGHTS, sales.RIGHTS, saleitems.RIGHTS]
     return {code for table in tables for code in table.values()}
 
 
