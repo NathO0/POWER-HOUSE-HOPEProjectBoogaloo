@@ -20,6 +20,7 @@ HAS_CHILDREN = "has_children"  # the database refused the delete: active child r
 # Tables whose rows a screen may soft-delete, with their one-column key. Only
 # these fixed names are ever put into the SQL text.
 SOFT_DELETE_TABLES = {
+    "employee": "empno",
     "customer": "custno",
     "product": "prodcode",
     "department": "deptcode",

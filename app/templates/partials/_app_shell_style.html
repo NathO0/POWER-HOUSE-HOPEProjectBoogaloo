@@ -53,6 +53,14 @@
   /* Two short boxes side by side in a dialog (last and first name, two dates); stacked on narrow screens */
   .field-pair { display: grid; gap: 0 0.75rem; }
   @media (min-width: 30rem) { .field-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  /* A label with a small action beside it, help under a box, and an optional field's mark */
+  .label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+  .label-row label { margin-bottom: 6px; }
+  .link-button { padding: 0.25rem 0.1rem; border: 0; background: none; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--teal, #0d5c4f); text-decoration: underline; cursor: pointer; }
+  .link-button:focus-visible { outline: 2px solid var(--teal, #0d5c4f); outline-offset: 2px; }
+  .field-help { margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--muted, #55625d); }
+  .field label .optional { font-weight: 400; color: var(--muted, #55625d); }
+  .confirm-hint { margin-top: 0.5rem; }
   .field select:focus { outline: none; border-color: var(--teal, #0d5c4f); box-shadow: 0 0 0 3px var(--mint, #d8ece6); }
   /* Deleted records (guide 3.3): Active / Inactive / All tabs, shaded rows, Status and Stamp columns */
   .status-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.25rem 0 0.5rem; padding: 0.25rem; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 0.65rem; }
@@ -91,7 +99,8 @@
     .list-toolbar .filter-select { flex-basis: 100%; max-width: none; }  /* phones: one filter per row, full width */
     .data-table .phone-hide { display: none; }
     .data-table .phone-only { display: block; }
-    .data-table .date-cell .sub-line { white-space: normal; }  /* "Left" may sit above its date */
+    .data-table .date-cell .sub-line { white-space: normal; }
+    .link-button { min-height: 2.75rem; padding: 0 0.5rem; }  /* a thumb-sized target on phones */  /* "Left" may sit above its date */
     .data-table .text-col { overflow-wrap: break-word; min-width: 6.5rem; }  /* words stay whole (a long one such as CyberpowerPC widens the column), and the column never shrinks to a few letters */
     .row-actions .btn { display: block; width: 100%; }
     .row-actions .btn + .btn { margin: 0.4rem 0 0; }

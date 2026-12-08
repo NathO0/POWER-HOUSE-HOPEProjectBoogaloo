@@ -98,6 +98,8 @@ window.HopeForms = (function () {
     const confirmButton = modal.querySelector("[data-confirm-button]");
     const cancelButton = modal.querySelector(".confirm-actions [data-close]");
     const note = modal.querySelector(".note");
+    const hint = modal.querySelector("[data-delete-hint]"); // an extra line shown only when deleting
+    const dialog = modal.querySelector("[role=alertdialog]");
     const canRestore = modal.dataset.canRestore === "yes";
     const lower = noun.toLowerCase();
     let pending = null; // { deleting: true or false, key }
@@ -117,6 +119,10 @@ window.HopeForms = (function () {
         text.textContent = noun + " " + label + " will be active again.";
         confirmButton.textContent = "Restore";
         confirmButton.className = "btn btn-solid";
+      }
+      if (hint) {
+        hint.hidden = !deleting;
+        dialog.setAttribute("aria-describedby", text.id + (deleting ? " " + hint.id : ""));
       }
       note.hidden = true;
       note.textContent = "";

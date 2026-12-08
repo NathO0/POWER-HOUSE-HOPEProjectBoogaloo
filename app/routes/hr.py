@@ -1,5 +1,6 @@
 """Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02), the
-employee list (S3-DEV-03) and the employee form (S3-DEV-04)."""
+employee list (S3-DEV-03), the employee form (S3-DEV-04), and employee delete, restore
+and separation date (S3-DEV-05)."""
 import datetime
 
 import psycopg2
@@ -363,8 +364,8 @@ def api_restore_job(jobcode):
 
 
 
-# ---- Employees: the list with search and filters (S3-DEV-03), Add and Edit (S3-DEV-04) ----
-# Delete and Restore come with S3-DEV-05, and salary with S3-DEV-08.
+# ---- Employees: the list with search and filters (S3-DEV-03), Add and Edit (S3-DEV-04),
+# Delete, Restore and the separation date (S3-DEV-05). Salary comes with S3-DEV-08.
 
 EMPLOYEE_NOT_FOUND = "Employee not found."
 
@@ -472,6 +473,7 @@ def form_limits(flags):
         "min_date": employees.MIN_DATE.isoformat(),
         "birth_max": day.isoformat(),
         "hire_max": (day + datetime.timedelta(days=employees.HIRE_DAYS_AHEAD)).isoformat(),
+        "sep_max": (day + datetime.timedelta(days=employees.LEAVE_DAYS_AHEAD)).isoformat(),
         "genders": employees.GENDERS,
     }
 
@@ -510,7 +512,8 @@ def api_add_employee():
         message = f"Employee number {values['empno']} already exists."
         return jsonify(ok=False, error=message, errors={"empno": message}), 409
     if result == employees.DELETED_DUPLICATE:
-        message = f"Employee number {values['empno']} belongs to a deleted employee. Choose another number."
+        message = (f"Employee number {values['empno']} belongs to a deleted employee. "
+                   + restore_hint(current_user(), employees.RIGHTS["delete"], employees.DELETE_RIGHT_NAME))
         return jsonify(ok=False, error=message, errors={"empno": message}), 409
     return jsonify(ok=True, employee=employees.employee_json(values["empno"], values)), 201
 
@@ -542,4 +545,41 @@ def api_edit_employee(empno):
     if result == employees.HIRED_AFTER_FIRST_JOB:
         message = f"Their job history starts on {detail}, so the hire date must be on or before that date."
         return jsonify(ok=False, error=message, errors={"hiredate": message}), 400
+    if result == employees.LEFT_BEFORE_JOB_CHANGE:
+        message = f"Their job history has a change on {detail}, so the separation date must be on or after that date."
+        return jsonify(ok=False, error=message, errors={"sepdate": message}), 400
+    if result == employees.LEFT_BEFORE_SALE:
+        day, transno = detail
+        message = f"They made sale {transno} on {day}, so the separation date must be on or after that date."
+        return jsonify(ok=False, error=message, errors={"sepdate": message}), 400
     return jsonify(ok=True, employee=employees.employee_json(code, values, detail))
+
+
+def change_employee_deleted(empno, deleted):
+    """Shared by Delete and Restore. The decorators on each route check who may do it."""
+    if not employees.EMPNO_RE.fullmatch(empno):
+        return jsonify(ok=False, error=EMPLOYEE_NOT_FOUND), 404
+    code = empno.upper()
+    try:
+        outcome = employees.set_employee_deleted(code, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting an employee failed" if deleted else "Restoring an employee failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    # The confirm dialog already says that someone who left gets a separation date instead
+    return change_response(
+        outcome, "Employee", code,
+        f"Employee {code} cannot be deleted while job history, sales or a user account point to them.",
+    )
+
+
+@hr_bp.delete("/api/employees/<empno>")
+@right_required(employees.RIGHTS["delete"])
+def api_delete_employee(empno):
+    return change_employee_deleted(empno, True)
+
+
+@hr_bp.post("/api/employees/<empno>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required(employees.RIGHTS["delete"])
+def api_restore_employee(empno):
+    return change_employee_deleted(empno, False)

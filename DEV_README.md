@@ -222,10 +222,11 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `static/js/forms.js` | `HopeForms`: `callApi()`, `openModal()`, `submitForm()` with errors under each box, and the note shown after a save reloads the page. Load it before the screen's own script. |
 | `clean_text()` in `app/listing.py` | The check for one required text box: trimmed, not empty, no control characters, not too long |
 | `app/records.py` | Soft delete and restore for any table: `set_record_deleted()` (locks the row, reads the database's `has_active_children` refusal), `change_response()` (the JSON answers), `can_restore()` and `restore_hint()`. Add a table to `SOFT_DELETE_TABLES` to use it. |
-| `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. |
+| `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. Set `confirm_delete_hint` before the include for a second line shown only when deleting. |
 | `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` and `jobs.js` show the whole setup in 20 lines each. |
 | `templates/partials/_hr_nav.html` | The Human Resources sub-menu |
 | `parse_date()` and `today()` in `app/listing.py` | A typed YYYY-MM-DD date checked to be real and between 1900 and 2100, and today's date in the Philippines from the database |
+| `label-row`, `link-button` and `field-help` in `_app_shell_style.html` | A label with a small action beside it (such as Clear), and a help line under a box |
 | `field-pair`, `phone-hide`, `phone-only` and `date-text` in `_app_shell_style.html` | Two short boxes side by side in a dialog (stacked on narrow screens); a column hidden on phones, and a line shown only on phones (the employee number moves under the name); a date that never breaks at its hyphens |
 | `toolbar-break`, `filter-select` and `sub-line` in `_app_shell_style.html` | A list with several filters: put `<span class="toolbar-break"></span>` after the search box and give each filter `class="filter-select"`, so the filters share the next row (one per row on phones). `sub-line` is a second, quieter line in a cell, such as the department under a job. |
 
@@ -246,7 +247,7 @@ The Human Resources tile and sidebar entry open `/hr/employees`, the first HR sc
 - **Filters:** department today, job today (with **No job yet** for new hires), and **Still employed** or **Left the company**. Someone whose separation date has passed has left; a separation date still to come counts as still employed. Leaving is not the same as a deleted record (guide 2.3): `E0002` has left but is still an Active record. Only active departments and jobs are offered, and any other value in the address is ignored.
 - **Sort** by number, name (the default), job, department, hire date or separation date.
 - The **Employees today** counts on the Departments and Jobs pages link here with the matching filters, and the two numbers always agree.
-- Delete and Restore come with S3-DEV-05, and the profile with S3-DEV-07.
+- The profile comes with S3-DEV-07, and salary with S3-DEV-08.
 
 ### Add and Edit Employee (S3-DEV-04)
 
@@ -254,7 +255,7 @@ The Human Resources tile and sidebar entry open `/hr/employees`, the first HR sc
 
 | Field | Rule |
 |---|---|
-| Employee number | 1 to 5 letters or digits, saved in capitals (`empNo VARCHAR(5)`). Add only: it never changes, because job history, sales and accounts point to it. A number already used, by an active or a deleted employee, is refused. |
+| Employee number | 1 to 5 letters or digits, saved in capitals (`empNo VARCHAR(5)`). Add only: it never changes, because job history, sales and accounts point to it. A number already used, by an active or a deleted employee, is refused, and for a deleted one the message says who can restore it. |
 | Last name, first name | Up to 15 characters each, trimmed. Any character but tabs, line breaks and other control characters, so names such as O'Brien-Lee work. |
 | Gender | Female or Male only (`gender_ck`) |
 | Birth date | A real date from 1900, not in the future, and at least 15 years before the hire date (the youngest working age under Philippine law; the youngest sample employee was 17) |
@@ -264,6 +265,18 @@ The Human Resources tile and sidebar entry open `/hr/employees`, the first HR sc
 - A new employee has no job: the list shows a dash, and the **No job yet** filter finds them until the first job history row is added (S3-DEV-06).
 - The date rules are constants at the top of `app/employees.py` (`MIN_AGE_AT_HIRE`, `HIRE_DAYS_AHEAD`). All 40 sample and demo employees pass them as they are, so editing any of them never fails on old data.
 - `parse_date()` and `today()` moved from `app/prices.py` to `app/listing.py`, so every form reads dates and "today in the Philippines" the same way.
+
+### Delete, Restore and the separation date (S3-DEV-05)
+
+**Leaving the company is not deleting the record** (guide 2.3), and the screen keeps them apart:
+
+- **Separation date** (Edit Employee, `hr.empEdit`): an optional box at the bottom of the Edit dialog, with a **Clear** button beside it. It is the person's last day. They stay an active record, with their job history and sales, and the list shows "Left 2026-08-31" (or "Leaves" for a date still to come) and finds them under **Left the company**. Clearing it means they work here again.
+  - It must be on or after the hire date, on or after their last job change, and on or after their last sale, because nobody changes jobs or sells after leaving. It can be at most a year ahead. Deleted job history rows and sales do not count.
+  - The API keeps the date when `sepdate` is left out of the request, and clears it when it is empty or null, so an older client cannot wipe it by accident.
+  - All 40 sample and demo employees pass these rules as they are.
+- **Delete** (`hr.empDelete`) is for a record entered by mistake, and its confirm dialog says so. **The database refuses while job history, sales or a user account point to the employee** (S3-DBA-04), and the dialog shows how many of each, for example "2 active job history row(s), 0 active sale(s) and 0 active account(s) still exist for this employee." for `00001`. So in practice only a new record with nothing attached can go, such as `E0004`.
+- **Restore** needs Admin or Superadmin and the Delete Employee right. The separation date and job history stay as they were: restoring `E0003` makes it active again, still with "Left 2025-12-31".
+- **For Sprint 4:** the New Sale form should offer only salespeople employed on the sale date, so the "no sale after leaving" rule holds from the sales side too.
 
 ### Departments (S3-DEV-01)
 
@@ -470,7 +483,9 @@ The Human Resources endpoints work the same way. Loading one record needs any HR
 | `POST /api/jobs/<jobcode>/restore` | none (Admin or Superadmin, and Delete Job) | 200 | 404, 409 already active |
 | `GET /api/employees/<empno>` | none | 200 with `employee` (dates as YYYY-MM-DD, no salary) | 404 not found or deleted |
 | `POST /api/employees` | `empno`, `lastname`, `firstname`, `gender`, `birthdate`, `hiredate` (Add Employee) | 201 with `employee` | 400 with `errors` per field, 409 number in use or belongs to a deleted employee |
-| `PATCH /api/employees/<empno>` | `lastname`, `firstname`, `gender`, `birthdate`, `hiredate` (Edit Employee) | 200 with `employee` | 400 with `errors` (including a hire date after the separation date or the first job record), 404 not found or deleted |
+| `PATCH /api/employees/<empno>` | `lastname`, `firstname`, `gender`, `birthdate`, `hiredate`, and optionally `sepdate` (empty or null clears it, left out keeps it) (Edit Employee) | 200 with `employee` | 400 with `errors` (a hire date after the separation date or the first job record, or a separation date before the hire date, the last job change or the last sale), 404 not found or deleted |
+| `DELETE /api/employees/<empno>` | none (Delete Employee) | 200 | 404, 409 already deleted, 409 job history, sales or an account still point to them (with `detail`) |
+| `POST /api/employees/<empno>/restore` | none (Admin or Superadmin, and Delete Employee) | 200 | 404, 409 already active |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
@@ -536,10 +551,10 @@ Each screen has one table that says which right each action needs, and both the 
 | Price history | `RIGHTS` in `app/prices.py` | `products.priceAdd` | `products.priceEdit` | `products.priceDelete` |
 | Departments | `RIGHTS` in `app/departments.py` | `hr.deptAdd` | `hr.deptEdit` | `hr.deptDelete` |
 | Jobs | `RIGHTS` in `app/jobs.py` | `hr.jobAdd` | `hr.jobEdit` | `hr.jobDelete` |
-| Employees | `RIGHTS` in `app/employees.py` | `hr.empAdd` | `hr.empEdit` | `hr.empDelete` (S3-DEV-05) |
+| Employees | `RIGHTS` in `app/employees.py` | `hr.empAdd` | `hr.empEdit` | `hr.empDelete` |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
-- Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (Employees has no delete until S3-DEV-05) is simply off.
+- Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (a screen still being built) is simply off.
 - Opening a module's screens takes any one right of that module, as the guide's rights catalogue has no "view" rights.
 - When a new screen is built, give it a `RIGHTS` table the same way, add the table to `screen_rights()` in `app/cli.py`, and add its addresses to `MODULE_PATHS` there.
 
@@ -567,7 +582,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (employee delete and restore, the profile and job history in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (the employee profile and job history in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

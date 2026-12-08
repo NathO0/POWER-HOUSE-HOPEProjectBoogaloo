@@ -23,7 +23,7 @@
         <h1>Employees</h1>
         {% if can_add %}<button type="button" class="btn btn-solid" id="addEmployeeButton">Add Employee</button>{% endif %}
       </div>
-      <p class="lead">Search by employee number or name, and filter by department, job or whether the person still works here. The department and job shown are the ones that apply today.{% if see_deleted %} Deleted employee records are on the Inactive tab.{% endif %}</p>
+      <p class="lead">Search by employee number or name, and filter by department, job or whether the person still works here. The department and job shown are the ones that apply today.{% if see_deleted %} Deleted employee records are on the Inactive tab{% if can_restore %}, where they can be restored{% endif %}.{% endif %}{% if can_delete %} Someone who left the company keeps their record with a separation date; delete only a record entered by mistake.{% endif %}</p>
       <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('hr.employee_list') }}" role="search">
@@ -79,7 +79,7 @@
               {# One column for the dates: hired, with the separation date under it when there is one #}
               <th scope="col"{{ aria_sort(['hiredate', 'sepdate']) }}>{{ sort_header('hiredate', 'Hired') }} / {{ sort_header('sepdate', 'Left') }}</th>
               {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
-              {% if can_edit %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -98,9 +98,15 @@
                 {%- if e.sepdate %}<span class="sub-line">{{ 'Left' if e.has_left else 'Leaves' }} <span class="date-text">{{ e.sepdate.isoformat() }}</span></span>{% endif -%}
               </td>
               {% if see_deleted %}{% with row = e %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
-              {% if can_edit %}
+              {% if can_edit or can_delete or can_restore %}
               <td class="row-actions actions-col">
-                {% if not e.is_deleted %}<button type="button" class="btn btn-outline" data-edit="{{ e.empno }}" aria-label="Edit {{ e.empno }} {{ e.lastname }}, {{ e.firstname }}">Edit</button>{% endif %}
+                {% set full_name = (e.lastname or '') ~ (', ' ~ e.firstname if e.firstname else '') %}
+                {% if e.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ e.empno }}" data-name="{{ full_name }}">Restore</button>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ e.empno }}" aria-label="Edit {{ e.empno }} {{ full_name }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ e.empno }}" data-name="{{ full_name }}" aria-label="Delete {{ e.empno }} {{ full_name }}">Delete</button>{% endif %}
+                {% endif %}
               </td>
               {% endif %}
             </tr>
@@ -208,6 +214,16 @@
           <p class="field-error" data-error-for="hiredate" hidden></p>
         </div>
       </div>
+      {# Leaving the company is not deleting the record (guide 2.3) #}
+      <div class="field">
+        <div class="label-row">
+          <label for="editSepdate">Separation date <span class="optional">(optional)</span></label>
+          <button type="button" class="link-button" data-clear-date="editSepdate" aria-label="Clear the separation date">Clear</button>
+        </div>
+        <input type="date" id="editSepdate" name="sepdate" min="{{ limits.min_date }}" max="{{ limits.sep_max }}" aria-describedby="editSepdateHelp">
+        <p class="field-help" id="editSepdateHelp">Their last day with the company. Leave it empty while they still work here.</p>
+        <p class="field-error" data-error-for="sepdate" hidden></p>
+      </div>
       <button type="submit" class="btn btn-solid btn-full">Save changes</button>
       <p class="note" role="status" hidden></p>
     </form>
@@ -215,7 +231,9 @@
 </div>
 {% endif %}
 
-{% if can_add or can_edit %}
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmEmployee' %}{% set confirm_delete_hint = "Delete only a record entered by mistake. If the person left the company, give them a separation date with Edit instead." %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
 <script src="{{ url_for('static', filename='js/forms.js') }}"></script>
 <script src="{{ url_for('static', filename='js/employees.js') }}"></script>
 {% endif %}

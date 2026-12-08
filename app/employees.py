@@ -1,5 +1,10 @@
-"""Employees: the list (S3-DEV-03) and the Add and Edit form (S3-DEV-04), part of the
-Human Resources module.
+"""Employees: the list (S3-DEV-03), the Add and Edit form (S3-DEV-04), and delete,
+restore and the separation date (S3-DEV-05), part of the Human Resources module.
+
+Leaving the company and deleting the record are different things (guide 2.3). Someone
+who left gets a separation date and stays an active record, with their job history and
+sales. Deleting is for a record entered by mistake, and the database refuses it while
+job history, sales or a user account point to the employee (S3-DBA-04).
 
 The list shows each employee's department and job TODAY, read from the database
 (S3-DBA-01), never worked out here: Users read the employee_current_job view, and
@@ -24,6 +29,7 @@ from app.listing import (
     parse_date,
     split_stamp,
 )
+from app.records import set_record_deleted
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -40,10 +46,12 @@ GENDERS = {"F": "Female", "M": "Male"}  # gender CHAR(1), CHECK (gender in ('M',
 # employee passes them (the youngest was 17 when hired).
 MIN_AGE_AT_HIRE = 15     # the youngest working age under Philippine law
 HIRE_DAYS_AHEAD = 365    # a hire can be entered up to a year before the start date
+LEAVE_DAYS_AHEAD = 365   # and a separation up to a year before the last day
 
 # The right behind each action (S1-DBA-05 catalogue). The buttons and the server
-# checks both read this table, so they cannot disagree. Delete comes with S3-DEV-05.
-RIGHTS = {"add": "hr.empAdd", "edit": "hr.empEdit"}
+# checks both read this table, so they cannot disagree.
+RIGHTS = {"add": "hr.empAdd", "edit": "hr.empEdit", "delete": "hr.empDelete"}
+DELETE_RIGHT_NAME = "Delete Employee"
 
 # What create_employee and update_employee report
 OK = "ok"
@@ -52,6 +60,9 @@ DUPLICATE = "duplicate"
 DELETED_DUPLICATE = "deleted_duplicate"      # the number belongs to a deleted employee
 HIRED_AFTER_LEAVING = "hired_after_leaving"  # the hire date is after the separation date
 HIRED_AFTER_FIRST_JOB = "hired_after_first_job"  # the job history starts before the hire date
+LEFT_BEFORE_HIRE = "left_before_hire"            # the separation date is before the hire date
+LEFT_BEFORE_JOB_CHANGE = "left_before_job_change"  # a job history row starts after the separation date
+LEFT_BEFORE_SALE = "left_before_sale"            # a sale is dated after the separation date
 
 # The employment filter. Leaving the company is not the same as a deleted record
 # (guide 2.3): someone who left is still an active record until it is deleted.
@@ -201,8 +212,9 @@ def clean_employee(data, creating, today):
     Every field is required. The number is only read when adding: it is the
     primary key, and job history, sales and accounts point to it, so it never
     changes. today is today's date in the Philippines (listing.today()).
-    The checks that need the database (separation date, job history) are in
-    update_employee.
+    The separation date is optional and only read on Edit, and only when the form
+    sends it: empty clears it (the person is employed again), and leaving it out keeps
+    it. The checks that need the database (job history, sales) are in update_employee.
     """
     values, errors = {}, {}
     if creating:
@@ -259,6 +271,22 @@ def clean_employee(data, creating, today):
         values["birthdate"] = birth
     if "hiredate" not in errors and hire is not None:
         values["hiredate"] = hire
+
+    if not creating and "sepdate" in data:
+        raw = data.get("sepdate")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            values["sepdate"] = None
+        else:
+            day = parse_date(raw)
+            latest = today + datetime.timedelta(days=LEAVE_DAYS_AHEAD)
+            if day is None:
+                errors["sepdate"] = f"Enter a real date between {MIN_DATE} and {MAX_DATE}, or leave it empty."
+            elif day > latest:
+                errors["sepdate"] = f"Separation date can be at most a year ahead (on or before {latest})."
+            elif hire is not None and day < hire:
+                errors["sepdate"] = f"Separation date must be on or after the hire date ({hire})."
+            else:
+                values["sepdate"] = day
     return values, errors
 
 
@@ -319,13 +347,18 @@ def create_employee(values, actor_name):
 
 
 def update_employee(empno, values, actor_name):
-    """Change an active employee's name, gender and dates.
+    """Change an active employee's name, gender and dates, and the separation date
+    when values holds one (None clears it).
 
-    Returns (result, detail): (OK, sepdate), (NOT_FOUND, None),
-    (HIRED_AFTER_LEAVING, sepdate) when the new hire date is after the separation
-    date, or (HIRED_AFTER_FIRST_JOB, first job date) when the job history starts
-    before the new hire date. The row is locked while it is checked, so a
-    separation date or job record saved at the same moment cannot slip past.
+    Returns (result, detail):
+      (OK, the separation date now saved)
+      (NOT_FOUND, None)
+      (HIRED_AFTER_LEAVING, sepdate)       the hire date is after the kept separation date
+      (HIRED_AFTER_FIRST_JOB, date)        the job history starts before the new hire date
+      (LEFT_BEFORE_JOB_CHANGE, date)       a job history row starts after the new separation date
+      (LEFT_BEFORE_SALE, (date, transno))  a sale is dated after the new separation date
+    The row is locked while it is checked, so a job record or sale saved at the same
+    moment by another screen cannot slip past.
     """
     conn = get_connection()
     try:
@@ -335,19 +368,42 @@ def update_employee(empno, values, actor_name):
             row = cur.fetchone()
             if row is None:
                 return NOT_FOUND, None
-            sepdate = row[0]
-            if sepdate is not None and values["hiredate"] > sepdate:
+            changing_sepdate = "sepdate" in values
+            sepdate = values["sepdate"] if changing_sepdate else row[0]
+            if not changing_sepdate and sepdate is not None and values["hiredate"] > sepdate:
                 return HIRED_AFTER_LEAVING, sepdate
-            cur.execute("SELECT min(effdate) FROM jobhistory WHERE empno = %s AND NOT is_deleted", (empno,))
-            first_job = cur.fetchone()[0]
+            cur.execute("SELECT min(effdate), max(effdate) FROM jobhistory WHERE empno = %s AND NOT is_deleted", (empno,))
+            first_job, last_job = cur.fetchone()
             if first_job is not None and values["hiredate"] > first_job:
                 return HIRED_AFTER_FIRST_JOB, first_job
+            if changing_sepdate and sepdate is not None:
+                # Nobody changes jobs or makes a sale after leaving
+                if last_job is not None and last_job > sepdate:
+                    return LEFT_BEFORE_JOB_CHANGE, last_job
+                cur.execute(
+                    """SELECT salesdate, transno FROM sales WHERE empno = %s AND NOT is_deleted AND salesdate > %s
+                        ORDER BY salesdate DESC, transno DESC LIMIT 1""",
+                    (empno, sepdate),
+                )
+                sale = cur.fetchone()
+                if sale is not None:
+                    return LEFT_BEFORE_SALE, (sale[0], sale[1])
             cur.execute(
-                """UPDATE employee SET lastname = %s, firstname = %s, gender = %s, birthdate = %s, hiredate = %s
+                """UPDATE employee SET lastname = %s, firstname = %s, gender = %s, birthdate = %s, hiredate = %s,
+                          sepdate = %s
                     WHERE empno = %s AND NOT is_deleted""",
                 (values["lastname"], values["firstname"], values["gender"], values["birthdate"],
-                 values["hiredate"], empno),
+                 values["hiredate"], sepdate, empno),
             )
             return OK, sepdate
     finally:
         conn.close()
+
+
+def set_employee_deleted(empno, deleted, actor_name):
+    """Soft-delete or restore one employee (see set_record_deleted in app/records.py).
+    The database refuses to delete an employee while active job history, sales or a
+    user account point to them, and its reason ("2 active job history row(s), 0 active
+    sale(s) and 0 active account(s) still exist for this employee.") comes back in
+    "detail". Restoring keeps the separation date, the job history stays as it was."""
+    return set_record_deleted("employee", empno, deleted, actor_name)

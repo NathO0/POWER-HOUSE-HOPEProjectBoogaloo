@@ -1,10 +1,12 @@
 {# One confirm dialog for Delete and Restore. forms.js (wireDeleteRestore) fills in the words.
-   Needs confirm_id (for example 'confirmCustomer', which gives confirmCustomerModal) and can_restore. #}
+   Needs confirm_id (for example 'confirmCustomer', which gives confirmCustomerModal) and can_restore.
+   confirm_delete_hint, when set, is a second line shown only when deleting (Employees uses it). #}
 <div class="overlay" id="{{ confirm_id }}Modal" data-can-restore="{{ 'yes' if can_restore else 'no' }}">
   <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="{{ confirm_id }}Title" aria-describedby="{{ confirm_id }}Text">
     <button class="close" data-close aria-label="Close">&times;</button>
     <h2 id="{{ confirm_id }}Title" data-confirm-title>Delete?</h2>
     <p class="sub" id="{{ confirm_id }}Text" data-confirm-text></p>
+    {% if confirm_delete_hint %}<p class="sub confirm-hint" id="{{ confirm_id }}Hint" data-delete-hint hidden>{{ confirm_delete_hint }}</p>{% endif %}
     <p class="note" role="alert" hidden></p>
     <div class="confirm-actions">
       <button type="button" class="btn btn-ghost" data-close>Cancel</button>
