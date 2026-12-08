@@ -3,10 +3,13 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 
 from app.audit import audit_name
 from app.customers import (
+    ALREADY_ACTIVE,
+    ALREADY_DELETED,
     CUSTNO_RE,
     DEFAULT_SORT,
     DELETED_DUPLICATE,
     DUPLICATE,
+    HAS_SALES,
     MAX_ADDRESS,
     MAX_CUSTNO,
     MAX_NAME,
@@ -18,10 +21,12 @@ from app.customers import (
     create_customer,
     customer_page,
     get_customer,
+    set_customer_deleted,
     update_customer,
 )
+from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
-from app.permissions import module_required, right_required
+from app.permissions import has_right, module_required, right_required, roles_required
 from app.security import current_user, login_required
 
 
@@ -29,6 +34,13 @@ customers_bp = Blueprint("customers", __name__)
 
 NOT_FOUND_MESSAGE = "Customer not found."
 FIX_FIELDS = "Please fix the highlighted fields."
+
+
+def can_restore(user):
+    """Restoring undoes a delete, so it takes the Delete Customer right. It also
+    needs a role that can see deleted customers (guide 3.3), because the Restore
+    button lives on the Inactive and All tabs."""
+    return user["role_code"] in SEE_DELETED_ROLES and has_right("customers.delete")
 
 
 @customers_bp.get("/customers")
@@ -44,6 +56,10 @@ def customer_list():
         abort(403)
     granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
 
+    # Admins and Superadmins see deleted customers under the status tabs. Everyone
+    # else only ever gets the active ones, whatever the address says.
+    status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
+
     q = request.args.get("q", "").strip()[:MAX_SEARCH]
     sort = request.args.get("sort", DEFAULT_SORT)
     if sort not in SORT_COLUMNS:
@@ -51,13 +67,16 @@ def customer_list():
     descending = request.args.get("dir") == "desc"
     page = request.args.get("page", 1, type=int)  # anything that is not a number counts as 1
 
-    data = customer_page(q, request.args.get("terms", ""), sort, descending, page)
+    data = customer_page(
+        q, request.args.get("terms", ""), sort, descending, page, status=status, with_status=see_deleted
+    )
 
     def link(**changes):
-        """A link to this page that keeps the search, filter and sort. None leaves a value out."""
+        """A link to this page that keeps the search, filter, tab and sort. None leaves a value out."""
         args = {
             "q": q or None,
             "terms": data["payterm"],
+            "status": data["status"] if data["status"] != default_status else None,
             "sort": sort if sort != DEFAULT_SORT else None,
             "dir": "desc" if descending else None,
             "page": None,
@@ -72,6 +91,10 @@ def customer_list():
         # Clicking the column that is sorted ascending flips it to descending
         return link(sort=key if key != DEFAULT_SORT else None, dir="desc" if sort == key and not descending else None, page=None)
 
+    def status_link(key):
+        return link(status=key if key != default_status else None, page=None)
+
+    can_delete = "customers.delete" in granted
     return render_template(
         "customers.html",
         nav=build_nav(user, modules),
@@ -79,12 +102,17 @@ def customer_list():
         q=q,
         sort=sort,
         descending=descending,
+        default_status=default_status,
         page_link=page_link,
         sort_link=sort_link,
-        clear_link=url_for("customers.customer_list"),
+        status_link=status_link,
+        clear_link=link(q=None, terms=None, page=None),
+        see_deleted=see_deleted,
         # The buttons follow the rights. The server checks them again on every save.
         can_add="customers.add" in granted,
         can_edit="customers.edit" in granted,
+        can_delete=can_delete,
+        can_restore=see_deleted and can_delete,
         form_pay_terms=PAY_TERMS,
         limits={"custno": MAX_CUSTNO, "custname": MAX_NAME, "address": MAX_ADDRESS},
     )
@@ -116,9 +144,10 @@ def api_add_customer():
     if errors:
         return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
 
+    user = current_user()
     try:
         result = create_customer(
-            values["custno"], values["custname"], values["address"], values["payterm"], audit_name(current_user())
+            values["custno"], values["custname"], values["address"], values["payterm"], audit_name(user)
         )
     except psycopg2.Error:
         current_app.logger.exception("Adding a customer failed")
@@ -128,7 +157,8 @@ def api_add_customer():
         message = f"Customer number {values['custno']} already exists."
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     if result == DELETED_DUPLICATE:
-        message = f"Customer number {values['custno']} belongs to a deleted customer."
+        where = "Restore it from the Inactive tab." if can_restore(user) else "Ask an admin to restore it."
+        message = f"Customer number {values['custno']} belongs to a deleted customer. {where}"
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     return jsonify(ok=True, customer=values), 201
 
@@ -156,3 +186,43 @@ def api_edit_customer(custno):
     if result == NOT_FOUND:
         return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
     return jsonify(ok=True, customer={"custno": custno, **values})
+
+
+def change_deleted(custno, deleted):
+    """Shared by Delete and Restore. The decorators on each route check who may do it."""
+    if not CUSTNO_RE.fullmatch(custno):
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    try:
+        outcome = set_customer_deleted(custno, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting a customer failed" if deleted else "Restoring a customer failed")
+        return jsonify(ok=False, error="Server error. Please try again."), 500
+
+    result = outcome["result"]
+    if result == NOT_FOUND:
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    if result == ALREADY_DELETED:
+        return jsonify(ok=False, error=f"Customer {custno} is already deleted."), 409
+    if result == ALREADY_ACTIVE:
+        return jsonify(ok=False, error=f"Customer {custno} is already active."), 409
+    if result == HAS_SALES:
+        # 409 Conflict, not 500: nothing is broken, the customer still has sales
+        return jsonify(
+            ok=False,
+            error=f"Customer {custno} cannot be deleted while it has sales.",
+            detail=outcome["detail"],
+        ), 409
+    return jsonify(ok=True, custno=custno, is_deleted=deleted)
+
+
+@customers_bp.delete("/api/customers/<custno>")
+@right_required("customers.delete")
+def api_delete_customer(custno):
+    return change_deleted(custno, True)
+
+
+@customers_bp.post("/api/customers/<custno>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required("customers.delete")
+def api_restore_customer(custno):
+    return change_deleted(custno, False)
