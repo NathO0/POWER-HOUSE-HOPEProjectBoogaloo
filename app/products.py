@@ -1,7 +1,7 @@
 import re
 
 from app.db import get_connection
-from app.listing import STATUS_CONDITIONS, STATUSES, like_pattern, page_bounds, split_stamp
+from app.listing import STATUS_CONDITIONS, STATUSES, clean_text, like_pattern, page_bounds, split_stamp
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -14,6 +14,12 @@ MAX_DESCRIPTION = 30
 UNITS = ("pc", "ea", "mtr", "pkg", "ltr")
 UNIT_NAMES = {"pc": "piece", "ea": "each", "mtr": "meter", "pkg": "package", "ltr": "liter"}
 PRODCODE_RE = re.compile(r"[A-Za-z0-9]{1,6}")
+
+# What create_product and update_product report
+OK = "ok"
+NOT_FOUND = "not_found"
+DUPLICATE = "duplicate"
+DELETED_DUPLICATE = "deleted_duplicate"  # the code belongs to a deleted product
 
 # What each sort key orders by. Only these fixed pieces are ever put into the
 # SQL text, never anything taken from the request. Products without a price go
@@ -129,3 +135,105 @@ def product_page(term, unit, sort, descending, page, status="active", with_statu
         "status": status,
         "counts": counts,
     }
+
+
+def clean_product(data, creating):
+    """Check what the form sent.
+
+    Returns (values, errors). values holds the cleaned fields and errors maps a
+    field name to a message, so the form can show each message next to its box.
+    The product code is only read when creating: it is the primary key and never
+    changes. The price is not part of this form: prices live in the price history.
+    Anything else in the request is ignored.
+    """
+    values, errors = {}, {}
+
+    if creating:
+        raw = data.get("prodcode")
+        code = raw.strip().upper() if isinstance(raw, str) else ""
+        if not code:
+            errors["prodcode"] = "Product code is required."
+        elif not PRODCODE_RE.fullmatch(code):
+            errors["prodcode"] = f"Use 1 to {MAX_PRODCODE} letters or digits."
+        else:
+            values["prodcode"] = code
+
+    value, error = clean_text(data.get("description"), "Description", MAX_DESCRIPTION)
+    if error:
+        errors["description"] = error
+    else:
+        values["description"] = value
+
+    raw = data.get("unit")
+    unit = raw.strip().lower() if isinstance(raw, str) else ""
+    if not unit:
+        errors["unit"] = "Choose the unit."
+    elif unit not in UNITS:
+        errors["unit"] = "Unit must be " + ", ".join(UNITS[:-1]) + " or " + UNITS[-1] + "."
+    else:
+        values["unit"] = unit
+    return values, errors
+
+
+def get_product(prodcode):
+    """One active product, or None."""
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT prodcode, description, unit FROM product_active WHERE prodcode = %s",
+                (prodcode,),
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    return {"prodcode": row[0], "description": row[1], "unit": row[2]}
+
+
+def create_product(prodcode, description, unit, actor_name):
+    """Add a product. Returns OK, DUPLICATE or DELETED_DUPLICATE.
+
+    The code counts as taken whatever its case, and also when it belongs to a
+    deleted product (restoring is a separate action). The database triggers on the
+    product table fill in the stamp and write the audit_log entry, using the name
+    given to app.username. A new product has no price until one is added to its
+    price history, so the list shows a dash for it.
+    """
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT set_config('app.username', %s, true)", (actor_name,))
+            cur.execute("SELECT is_deleted FROM product WHERE upper(prodcode) = upper(%s)", (prodcode,))
+            existing = cur.fetchone()
+            if existing is not None:
+                return DELETED_DUPLICATE if existing[0] else DUPLICATE
+            cur.execute(
+                """INSERT INTO product (prodcode, description, unit)
+                   VALUES (%s, %s, %s)
+                   ON CONFLICT (prodcode) DO NOTHING
+                   RETURNING prodcode""",
+                (prodcode, description, unit),
+            )
+            # No row back means someone saved the same code a moment ago
+            return OK if cur.fetchone() is not None else DUPLICATE
+    finally:
+        conn.close()
+
+
+def update_product(prodcode, description, unit, actor_name):
+    """Change an active product's description and unit. Returns OK or NOT_FOUND."""
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT set_config('app.username', %s, true)", (actor_name,))
+            cur.execute(
+                """UPDATE product
+                      SET description = %s, unit = %s
+                    WHERE prodcode = %s AND NOT is_deleted""",
+                (description, unit, prodcode),
+            )
+            return OK if cur.rowcount == 1 else NOT_FOUND
+    finally:
+        conn.close()

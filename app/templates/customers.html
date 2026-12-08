@@ -185,6 +185,7 @@
 {% endif %}
 
 {% if can_add or can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
 <script src="{{ url_for('static', filename='js/customers.js') }}"></script>
 {% endif %}
 {% endblock %}

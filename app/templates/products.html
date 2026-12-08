@@ -18,8 +18,10 @@
     <main class="app-main">
       <div class="list-head">
         <h1>Products</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addProductButton">Add Product</button>{% endif %}
       </div>
       <p class="lead">Search the products and filter them by unit. The price shown is the one that applies today.{% if see_deleted %} Deleted products stay on the Inactive tab.{% endif %}</p>
+      <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('products.product_list') }}" role="search">
         <input type="search" name="q" value="{{ q }}" placeholder="Search by code or description" aria-label="Search products" maxlength="100">
@@ -57,6 +59,7 @@
               </th>
               {% endfor %}
               {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -67,6 +70,11 @@
               <td><abbr title="{{ unit_names.get(p.unit, p.unit) }}">{{ p.unit or '—' }}</abbr></td>
               <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</td>
               {% if see_deleted %}{% with row = p %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+              {% if can_edit %}
+              <td class="row-actions actions-col">
+                {% if not p.is_deleted %}<button type="button" class="btn btn-outline" data-edit="{{ p.prodcode }}">Edit</button>{% endif %}
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -78,4 +86,72 @@
     </main>
   </div>
 </div>
+
+{% if can_add %}
+<div class="overlay" id="addProductModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addProductTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addProductTitle">Add Product</h2>
+    <p class="sub">All fields are required. The price is added separately, in the product's price history.</p>
+    <form>
+      <div class="field">
+        <label for="addProdcode">Product code</label>
+        <input type="text" id="addProdcode" name="prodcode" maxlength="{{ limits.prodcode }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="prodcode" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addDescription">Description</label>
+        <input type="text" id="addDescription" name="description" maxlength="{{ limits.description }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="description" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addUnit">Unit</label>
+        <select id="addUnit" name="unit" required>
+          <option value="">Choose the unit</option>
+          {% for u in form_units %}<option value="{{ u }}">{{ u }} ({{ unit_names[u] }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="unit" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Add Product</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editProductModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editProductTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editProductTitle">Edit Product</h2>
+    <p class="sub">The product code cannot be changed.</p>
+    <form>
+      <div class="field">
+        <label for="editProdcode">Product code</label>
+        <input type="text" id="editProdcode" disabled>
+      </div>
+      <div class="field">
+        <label for="editDescription">Description</label>
+        <input type="text" id="editDescription" name="description" maxlength="{{ limits.description }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="description" hidden></p>
+      </div>
+      <div class="field">
+        <label for="editUnit">Unit</label>
+        <select id="editUnit" name="unit" required>
+          <option value="">Choose the unit</option>
+          {% for u in form_units %}<option value="{{ u }}">{{ u }} ({{ unit_names[u] }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="unit" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_add or can_edit %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/products.js') }}"></script>
+{% endif %}
 {% endblock %}

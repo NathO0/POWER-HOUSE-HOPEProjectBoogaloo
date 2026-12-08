@@ -1,12 +1,35 @@
-from flask import Blueprint, abort, render_template, request, url_for
+import psycopg2
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
+from app.audit import audit_name
 from app.listing import list_status
 from app.navigation import build_nav, module_access
-from app.products import DEFAULT_SORT, MAX_SEARCH, SORT_COLUMNS, UNIT_NAMES, product_page
+from app.permissions import module_required, right_required
+from app.products import (
+    DEFAULT_SORT,
+    DELETED_DUPLICATE,
+    DUPLICATE,
+    MAX_DESCRIPTION,
+    MAX_PRODCODE,
+    MAX_SEARCH,
+    NOT_FOUND,
+    PRODCODE_RE,
+    SORT_COLUMNS,
+    UNIT_NAMES,
+    UNITS,
+    clean_product,
+    create_product,
+    get_product,
+    product_page,
+    update_product,
+)
 from app.security import current_user, login_required
 
 
 products_bp = Blueprint("products", __name__)
+
+NOT_FOUND_MESSAGE = "Product not found."
+FIX_FIELDS = "Please fix the highlighted fields."
 
 
 @products_bp.get("/products")
@@ -20,6 +43,7 @@ def product_list():
     module = next((m for m in modules if m["module_code"] == "product"), None)
     if module is None or not module["accessible"]:
         abort(403)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
 
     # Admins and Superadmins see deleted products under the status tabs. Everyone
     # else only ever gets the active ones, whatever the address says.
@@ -73,4 +97,73 @@ def product_list():
         clear_link=link(q=None, unit=None, page=None),
         see_deleted=see_deleted,
         unit_names=UNIT_NAMES,
+        # The buttons follow the rights. The server checks them again on every save.
+        can_add="products.add" in granted,
+        can_edit="products.edit" in granted,
+        form_units=UNITS,
+        limits={"prodcode": MAX_PRODCODE, "description": MAX_DESCRIPTION},
     )
+
+
+@products_bp.get("/api/products/<prodcode>")
+@module_required("product")
+def api_get_product(prodcode):
+    if not PRODCODE_RE.fullmatch(prodcode):
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    try:
+        product = get_product(prodcode)
+    except psycopg2.Error:
+        current_app.logger.exception("Loading a product failed")
+        return jsonify(ok=False, error="Server error. Please try again."), 500
+    if product is None:
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    return jsonify(ok=True, product=product)
+
+
+@products_bp.post("/api/products")
+@right_required("products.add")
+def api_add_product():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+
+    values, errors = clean_product(data, creating=True)
+    if errors:
+        return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+
+    try:
+        result = create_product(values["prodcode"], values["description"], values["unit"], audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Adding a product failed")
+        return jsonify(ok=False, error="Server error. Please try again."), 500
+
+    if result == DUPLICATE:
+        message = f"Product code {values['prodcode']} already exists."
+        return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
+    if result == DELETED_DUPLICATE:
+        message = f"Product code {values['prodcode']} belongs to a deleted product, so it cannot be used again."
+        return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
+    return jsonify(ok=True, product=values), 201
+
+
+@products_bp.patch("/api/products/<prodcode>")
+@right_required("products.edit")
+def api_edit_product(prodcode):
+    if not PRODCODE_RE.fullmatch(prodcode):
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+
+    values, errors = clean_product(data, creating=False)
+    if errors:
+        return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+
+    try:
+        result = update_product(prodcode, values["description"], values["unit"], audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Editing a product failed")
+        return jsonify(ok=False, error="Server error. Please try again."), 500
+    if result == NOT_FOUND:
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    return jsonify(ok=True, product={"prodcode": prodcode, **values})

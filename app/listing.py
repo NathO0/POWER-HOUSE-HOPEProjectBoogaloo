@@ -16,6 +16,9 @@ STATUS_CONDITIONS = {
     "all": "TRUE",
 }
 
+# Tabs, line breaks and other control characters are refused in typed text
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
 STAMP_RE = re.compile(r"^(ADD|EDIT|DELETE|RESTORE) (.+) (\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)$")
 
 
@@ -58,3 +61,16 @@ def page_bounds(total, page, page_size):
     """(pages, page): the number of pages, and the page number kept inside 1..pages."""
     pages = max(1, -(-total // page_size))
     return pages, min(max(page, 1), pages)
+
+
+def clean_text(raw, label, limit):
+    """Check one required text box. Returns (value, None) with the value trimmed,
+    or (None, message) when it is missing, too long or holds control characters."""
+    value = raw.strip() if isinstance(raw, str) else ""
+    if not value:
+        return None, f"{label} is required."
+    if CONTROL_CHARS.search(value):
+        return None, f"{label} contains characters that are not allowed."
+    if len(value) > limit:
+        return None, f"{label} must be {limit} characters or fewer."
+    return value, None
