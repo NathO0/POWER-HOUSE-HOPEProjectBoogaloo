@@ -1,0 +1,24 @@
+{% extends "report_base.html" %}
+{% block report_body %}
+<div class="list-head">
+  <h1>Reports</h1>
+</div>
+<p class="lead">Each report shows today's data from the database and can be printed or saved as a PDF. You see the reports your rights allow.</p>
+
+{% if report_links %}
+<ul class="report-cards">
+  {% for r in report_links %}
+  <li>
+    <a class="report-card" href="{{ url_for(r.endpoint) }}" data-report="{{ r.right }}">
+      <h2>{{ r.title }}</h2>
+      <p>{{ r.about }}</p>
+      <span class="card-go" aria-hidden="true">Open report</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if waiting %}
+<p class="list-summary" data-waiting>Your rights also cover {{ waiting | join(', ') }}. {{ 'That report comes' if waiting | length == 1 else 'Those reports come' }} with part 2 of the Reports module.</p>
+{% endif %}
+{% endblock %}

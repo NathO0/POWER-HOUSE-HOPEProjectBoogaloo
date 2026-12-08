@@ -56,6 +56,9 @@ def create_app():
     from app.routes.sales import sales_bp
     app.register_blueprint(sales_bp)
 
+    from app.routes.reports import reports_bp
+    app.register_blueprint(reports_bp)
+
     # Developer commands, such as `flask --app app rights` (see app/cli.py)
     from app.cli import register as register_commands
     register_commands(app)

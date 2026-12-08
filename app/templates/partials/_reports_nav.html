@@ -1,0 +1,6 @@
+{# The Reports sub-menu: the reports this person may run (report_links, from reports_for() in app/reports.py). #}
+<nav class="sub-nav no-print" aria-label="Reports">
+  {% for r in report_links %}
+  <a class="sub-link" href="{{ url_for(r.endpoint) }}"{% if request.endpoint == r.endpoint %} aria-current="page"{% endif %}>{{ r.title }}</a>
+  {% endfor %}
+</nav>

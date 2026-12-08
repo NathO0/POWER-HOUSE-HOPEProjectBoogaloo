@@ -1,0 +1,49 @@
+{# Active Employees and All Employees (include_left): the same columns, and All Employees adds
+   the separation date and the Active or Separated status. #}
+{% extends "report_base.html" %}
+{% block report_body %}
+{% if include_left %}
+{% set summary %}{{ rows | length }} employee{{ 's' if rows | length != 1 }} · {{ rows | length - separated }} active, {{ separated }} separated{% endset %}
+{% else %}
+{% set summary %}{{ rows | length }} employee{{ 's' if rows | length != 1 }} working here today{% endset %}
+{% endif %}
+{% include "partials/_report_head.html" %}
+<p class="lead">{% if include_left %}Everyone on record who is not deleted, by last name, including people who have left. The job shown is the one that applies today, or the last one for someone who left.{% else %}Everyone working here today (no separation date), by last name, with the job and department that apply today.{% endif %}</p>
+
+{% if not rows %}
+<p class="list-summary">No employees.</p>
+{% else %}
+<div class="data-table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        {# Tablets leave out gender and birth date (and, for All Employees, the date in the job).
+           Phones also move the number and the dates under the name. Paper shows every column. #}
+        <th scope="col" class="phone-hide">Emp. no.</th>
+        <th scope="col">Name</th>
+        <th scope="col" class="tablet-hide">Gender</th>
+        <th scope="col" class="tablet-hide">Born</th>
+        <th scope="col" class="phone-hide">{{ 'Hired / Left' if include_left else 'Hired' }}</th>
+        {% if include_left %}<th scope="col" class="phone-hide">Status</th>{% endif %}
+        <th scope="col">Job / Department</th>
+        <th scope="col" class="{{ 'tablet-hide' if include_left else 'phone-hide' }}">In job since</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in rows %}
+      <tr data-empno="{{ e.empno }}"{% if include_left %} data-status="{{ e.employment_status }}"{% endif %}>
+        <td class="phone-hide">{{ e.empno }}</td>
+        <td class="text-col">{{ e.full_name }}<span class="sub-line phone-only">{{ e.empno }} · hired <span class="date-text">{{ e.hiredate.isoformat() if e.hiredate else '' }}</span>{% if include_left and e.sepdate %}, left <span class="date-text">{{ e.sepdate.isoformat() }}</span>{% endif %}</span></td>
+        <td class="tablet-hide">{{ genders.get(e.gender, e.gender or '') }}</td>
+        <td class="date-cell tablet-hide">{{ e.birthdate.isoformat() if e.birthdate else '' }}</td>
+        <td class="date-cell phone-hide">{{ e.hiredate.isoformat() if e.hiredate else '' }}{% if include_left and e.sepdate %}<span class="sub-line">Left {{ e.sepdate.isoformat() }}</span>{% endif %}</td>
+        {% if include_left %}<td class="phone-hide">{% if e.employment_status == 'Separated' %}<span class="chip chip-past">Separated</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</td>{% endif %}
+        <td class="text-col">{% if e.jobcode %}{{ e.jobdesc or e.jobcode }}<span class="sub-line">{{ e.deptname or e.deptcode or '' }}</span>{% else %}<span class="muted">No job yet</span>{% endif %}</td>
+        <td class="date-cell {{ 'tablet-hide' if include_left else 'phone-hide' }}">{{ e.job_since.isoformat() if e.job_since else '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

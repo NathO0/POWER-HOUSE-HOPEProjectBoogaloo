@@ -1,0 +1,56 @@
+{# Styles for the Reports pages (S4-DEV-04), on screen and on paper. The print part hides the
+   menus, filters and buttons, keeps the title, the run line and the table, repeats the table's
+   header on every page, and numbers the pages. Chrome and Edge print it; "Save as PDF" is a
+   destination in their print dialog. #}
+<style>
+  .print-only { display: none; }
+  .report-run { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--muted, #55625d); }
+  .report-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; max-width: 17rem; }
+  .print-hint { margin: 0; text-align: right; }
+  @media (max-width: 40rem) { .report-actions { align-items: flex-start; max-width: none; } .print-hint { text-align: left; } }
+  .report-filters-line { margin: 0.2rem 0 0; font-size: 0.9rem; }
+  /* The Reports page: one card per report */
+  .report-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 1rem; margin: 1.25rem 0; padding: 0; list-style: none; }
+  .report-card { display: flex; flex-direction: column; gap: 0.4rem; height: 100%; box-sizing: border-box; padding: 1.1rem 1.25rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); color: inherit; text-decoration: none; transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s; }
+  .report-card:hover, .report-card:focus-visible { transform: translateY(-2px); border-color: var(--teal, #0d5c4f); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08); }
+  .report-card h2 { margin: 0; font-size: 1.1rem; }
+  .report-card p { margin: 0; color: var(--muted, #55625d); }
+  .report-card .card-go { margin-top: auto; padding-top: 0.4rem; font-weight: 600; color: var(--teal, #0d5c4f); }
+  /* Employee Job History: one heading row per employee */
+  .data-table .group-row th { padding-top: 0.9rem; border-bottom: 1px solid rgba(128, 128, 128, 0.35); text-align: left; font-weight: 600; }
+  .data-table .group-row .group-meta { margin-left: 0.5rem; font-weight: 400; font-size: 0.85rem; color: var(--muted, #55625d); }
+  .muted { color: var(--muted, #55625d); }
+  /* Reports are dense: a little less space between columns than the lists (phones keep their own) */
+  @media screen and (min-width: 40.01rem) { .report-page .data-table th, .report-page .data-table td { padding-left: 0.5rem; padding-right: 0.5rem; } }
+  .data-table .line-date { font-weight: 600; font-variant-numeric: tabular-nums; }  /* phones only (phone-only shows it as a line) */
+  /* A column that tablets and phones leave out (the screen only: paper shows every column) */
+  @media screen and (max-width: 52rem) { .data-table .tablet-hide { display: none; } }
+  @media print {
+    @page {
+      margin: 14mm 12mm 16mm;
+      @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #555; }
+    }
+    html, body { background: #fff !important; color: #000; }
+    body { font-size: 10pt; }
+    .nav, .app-sidebar, .no-print, .crumbs, .sub-nav, .note { display: none !important; }
+    .print-only { display: block !important; }
+    .wrap, .wrap:has(> .app-shell) { max-width: none; padding: 0; margin: 0; }
+    .app-shell { display: block; margin: 0; padding: 0; }
+    .print-org { margin: 0 0 2pt; font-size: 9pt; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .app-main h1 { font-size: 16pt; }
+    .list-head { display: block; margin-bottom: 8pt; }
+    .sub-head, .report-run, .report-filters-line { color: #000; font-size: 9pt; }
+    .lead { font-size: 9pt; color: #000; margin: 0 0 6pt; }
+    .data-table-wrap { overflow: visible; }
+    .data-table { width: 100%; font-size: 8.5pt; border-collapse: collapse; }
+    .data-table th, .data-table td { padding: 3pt 4pt; border-bottom: 0.5pt solid #bbb; }
+    .data-table thead { display: table-header-group; }  /* the header row on every page */
+    .data-table tr, .data-table tbody.emp-group { break-inside: avoid; }
+    .data-table .phone-only { display: none !important; }
+    .data-table .phone-hide, .data-table .tablet-hide { display: table-cell !important; }
+    .data-table .sub-line { font-size: 7.5pt; color: #333; }
+    .data-table .group-row th { padding-top: 6pt; border-bottom: 0.75pt solid #000; }
+    .chip { padding: 0; border: 0; background: none !important; color: #000 !important; font-weight: 600; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>

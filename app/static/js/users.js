@@ -266,6 +266,7 @@
     "sales.detailView": "Shows each sale's items and prices",
     "sales.edit": "Records payments",
     "sales.delete": "Deletes payments",
+    "reports.empJobHistory": "Salaries only with View Job History",
   };
   // Rights that can only be used together with another one: the job history screen needs
   // View Job History, and a sale's items need View Sale Details, so the rights that change

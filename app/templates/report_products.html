@@ -1,0 +1,34 @@
+{% extends "report_base.html" %}
+{% block report_body %}
+{% set summary %}{{ rows | length }} active product{{ 's' if rows | length != 1 }}{% if unpriced %} · {{ unpriced }} without a price yet{% endif %} · prices as of {{ run_day }}{% endset %}
+{% include "partials/_report_head.html" %}
+<p class="lead">Every product that is not deleted, by code, with the price that applies today from Price history. A dash means the product has no price yet.</p>
+
+{% if not rows %}
+<p class="list-summary">No active products.</p>
+{% else %}
+<div class="data-table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th scope="col">Code</th>
+        <th scope="col">Description</th>
+        {# On phones the unit moves under the price #}
+        <th scope="col" class="phone-hide">Unit</th>
+        <th scope="col" class="num">Price today</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in rows %}
+      <tr data-prodcode="{{ p.prodcode }}">
+        <td>{{ p.prodcode }}</td>
+        <td class="text-col">{{ p.description or '' }}</td>
+        <td class="phone-hide">{{ p.unit or '' }}</td>
+        <td class="num">{% if p.current_unitprice is none %}<span class="muted" title="No price yet">—</span>{% else %}{{ '{:,.2f}'.format(p.current_unitprice) }}{% endif %}<span class="sub-line phone-only">per {{ p.unit or '' }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

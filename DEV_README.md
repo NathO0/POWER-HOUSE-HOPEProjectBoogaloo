@@ -115,7 +115,7 @@ The "User Management" link on `/home`, which opens `/users`, is for admins and s
 
 - **Who sees which module.** A module appears when the person holds at least one right in it, so it follows the rights set in the Rights dialog. Each tile says how much they hold, for example "2 of 3 actions". Superadmins hold every right, so they see all five modules with every action.
 - **User Management** is in the sidebar and as a tile for admins and superadmins only. That depends on the role, not on rights.
-- **Module pages.** `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer, Product and Human Resources already have their real screens at `/customers`, `/products` and `/hr/departments`, and their `/modules/...` addresses send people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
+- **Module pages.** Every module now has its real screen: `/customers`, `/products`, `/hr/employees`, `/sales` and `/reports` (since S4-DEV-04). Their `/modules/...` addresses send people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one. The placeholder page (`module.html`, which lists a module's actions as "Allowed" or "Not allowed") is kept for a module added later without a screen.
 - **The server checks it.** Without a right in a module, `/modules/<module>` answers 403 even if the address is typed by hand, and an unknown module answers 404. A 403 on a page shows a friendly "no access" screen, and a 403 on an `/api/` address returns JSON.
 - **One rule, three places.** `app/navigation.py` decides which modules a person may open. The sidebar, the tiles and the server check all use it, so they cannot disagree. A change in rights shows on the next page load.
 - `GET /api/me/rights` lists what the signed-in person may do, for screens and tests that need it.
@@ -407,6 +407,31 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **Locks.** A payment locks the sale while it checks the balance and saves, and so does every item change. Without that, a payment could pass the check with a balance that an item change was lowering at the same moment, and overpay the sale.
 - **Sample data, left as it is:** TR000093 is overpaid by 1,000.00, and three payments (OR000001, OR000044, OR000051) are dated before their sales. The rules apply to new payments only.
 
+## Reports
+
+The Reports tile and sidebar entry open `/reports`. Any one Reports right opens it.
+
+### Reports part 1 (S4-DEV-04)
+
+- **The Reports page** lists the reports the person may run, one card each, in the catalogue's order. A sub-menu on every report leads to the others. Someone whose rights cover only reports that are not built yet (the Top reports) is told they come with part 2.
+- **One right per report**, checked on the server: a report opened without its right answers 403, whatever the menu shows (the DBA's TC-01). The table is `CATALOGUE` and `RIGHTS` in `app/reports.py`.
+
+| Report | Address | Right | Database view (S4-DBA-03) |
+|---|---|---|---|
+| Product Master List | `/reports/product-master` | `reports.productMaster` | `rpt_product_master` |
+| Active Employees | `/reports/active-employees` | `reports.activeEmployees` | `rpt_active_employees` |
+| All Employees | `/reports/all-employees` | `reports.allEmployees` | `rpt_all_employees` |
+| Employee Job History | `/reports/employee-job-history` | `reports.empJobHistory` (salaries: also `hr.jhView`) | `rpt_employee_job_history` |
+
+- **The data is the view's, in the view's order.** Nothing is filtered, totalled or sorted in Python, so the screen and the printout always match the database. Every report is today's data, and the page says when it was run and by whom.
+  - **Product Master List**: code, description, unit and today's price (`price_as_of`). A product with no price yet shows a dash (DM0006 in the demo data). Deleted products are left out.
+  - **Active Employees**: everyone not deleted and without a separation date, by last name, with gender, birth date, hire date, today's job and department, and the date they started that job. Someone with no job yet says so.
+  - **All Employees**: the same plus people who have left, with their separation date and Active or Separated. Deleted employees are in neither report.
+  - **Employee Job History**: every job record, grouped by employee (by name), newest first. **Employee** and **Department** filters narrow it to one person, one department (the department of each record), or both; a value the filters do not offer is ignored. Deleted records and deleted employees are left out.
+- **Salaries need View Job History too.** View Job History stays the only right that shows salaries (S3-DEV-08): without it the Salary column is left out of the page and the printout, and the page says why. The route is marked `@shows_salary_when_allowed`, so `flask rights` lists it among the pages that add salaries only for `hr.jhView`, and like every signed-in page it is never kept in the browser's cache. The Rights dialog says so beside Employee Job History.
+- **Print / Save as PDF** opens the browser's print dialog, where "Save as PDF" is one of the printers. The print layout (`templates/partials/_report_style.html`) leaves out the menus, filters and buttons; keeps "Hope, Inc.", the title, what the report holds, the run line and the filters; shows every column (phones and tablets hide some on screen); repeats the table's header on every page; keeps each employee's job records together; and numbers the pages ("Page 1 of 3", in Chrome and Edge).
+- **On phones and tablets** the tables fit the screen: tablets leave out gender and birth date, and phones move the employee number and dates under the name, the department under the job, and the unit under the price.
+
 ## Email
 
 The app sends email for password resets, for new users added in User Management, and when a superadmin approves a pending account. The link in the approval email also proves the person owns the address. `app/mailer.py` does the sending, using the `SMTP_*` settings in `.env`.
@@ -466,11 +491,11 @@ The app sends email for password resets, for new users added in User Management,
 **Main page and modules** (use a private window for the test user, so you stay signed in as the superadmin in the other one)
 
 1. Sign in as a superadmin. `/home` shows five module tiles ("All N actions") and a User Management tile, and the sidebar lists the same modules.
-2. Open Human Resources. The page lists 13 actions, all "Allowed".
+2. Open Reports. The page lists the four part-1 reports, and says the three Top reports come with part 2.
 3. In the Rights dialog, give a `test_` user two rights: Add Customer and Add Sale. Sign in as that user. `/home` shows only Customer Management and Sales, each "1 of N actions", and the sidebar has no User Management.
 4. In the address bar, type `/modules/hr`. You get the "You do not have access to this page" screen.
-5. Open `/modules/sales`. Add Sale is "Allowed" and the other six actions are "Not allowed".
-6. As the superadmin, take Add Sale away. Reload the test user's `/home`: the Sales tile is gone, and `/modules/sales` gives the "no access" screen.
+5. Open `/modules/sales`. It sends you to `/sales`, with New Sale. Open a sale: it has no Add Item, Record Payment or Delete buttons.
+6. As the superadmin, take Add Sale away. Reload the test user's `/home`: the Sales tile is gone, and `/sales` gives the "no access" screen.
 7. As the test user, open `/users`. It gives the "no access" screen. Open `/api/me/rights`: it shows their rights as JSON.
 
 **Customers**
@@ -634,6 +659,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
 | `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
 | `app/payments.py`, `app/static/js/sale.js` | payments on the sale page; `sale.js` also shows the note a save leaves on that page |
+| `app/reports.py`, `app/routes/reports.py`, `app/templates/reports.html`, `report_*.html`, `partials/_report_*.html`, `app/static/js/reports.js` | the Reports page and the part-1 reports, with their print layout |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -683,6 +709,8 @@ Each screen has one table that says which right each action needs, and both the 
 | Sale items (seeing them: `sales.detailView`) | `RIGHTS` in `app/saleitems.py` | `sales.detailAdd` | `sales.detailEdit` | `sales.detailDelete` |
 | Payments | `RIGHTS` in `app/payments.py` | `sales.edit` (Record Payment) | none: a payment is deleted and recorded again | `sales.delete` |
 
+Reports only read, so each has one right to open it: `RIGHTS` in `app/reports.py` (see Reports above).
+
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (a screen still being built) is simply off.
 - Opening a module's screens takes any one right of that module, as the guide's rights catalogue has no "view" rights.
@@ -693,7 +721,7 @@ Each screen has one table that says which right each action needs, and both the 
 - a route that changes data (POST, PUT, PATCH, DELETE) checks no role or right, apart from the sign-in and password routes, which are public on purpose,
 - a route checks a right that is not in the `permission` table,
 - a right in a built screen's `RIGHTS` table is not checked by any route,
-- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr`, `/sales` and their `/api/` addresses) checks a right from another module,
+- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr`, `/sales`, `/reports` and their `/api/` addresses) checks a right from another module,
 - a route marked `@shows_salary` does not check View Job History (S3-DEV-08).
 
 It also lists the routes that show salaries, and the rights no screen uses yet, which doubles as a list of the screens still to build.
@@ -713,7 +741,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the rest of Sales (line items, payments, balances) and Reports (a placeholder under `/modules/reports`; Sprint 4 builds them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the balance views (S4-DEV-06), Reports part 2 (Top Customers, Top Products, Top Sales: S4-DEV-05), the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

@@ -1,0 +1,27 @@
+{# The frame of every Reports page (S4-DEV-04): the app's header and menu, and the report
+   styles for screen and paper. Each report fills report_body and sets summary. #}
+{% extends "base.html" %}
+{% block title %}{{ report.title if report else 'Reports' }} | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+{% include "partials/_report_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'reports' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main report-page">
+      {% block report_body %}{% endblock %}
+    </main>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='js/reports.js') }}"></script>
+{% endblock %}

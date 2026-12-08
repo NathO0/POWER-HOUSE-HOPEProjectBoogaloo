@@ -1,0 +1,58 @@
+{% extends "report_base.html" %}
+{% block report_body %}
+{% set summary %}{{ row_count }} job record{{ 's' if row_count != 1 }} for {{ groups | length }} employee{{ 's' if groups | length != 1 }}{% endset %}
+{% include "partials/_report_head.html" %}
+<p class="report-filters-line" data-filters>{% if person %}{{ person.full_name }} ({{ person.empno }}){% else %}All employees{% endif %} · {% if department %}{{ department.deptname }} only{% else %}all departments{% endif %}</p>
+<p class="lead">Each employee's job records, newest first: promotions, transfers and salary changes. Deleted records and deleted employees are left out.{% if department %} With a department chosen, only the records in that department are listed.{% endif %}{% if not show_salary %} Salaries are shown only with the View Job History right.{% endif %}</p>
+
+<form class="list-toolbar no-print" method="get" action="{{ url_for('reports.employee_job_history') }}" aria-label="Choose the employees">
+  <select name="employee" class="filter-select" aria-label="Employee">
+    <option value="">All employees</option>
+    {% for p in people %}
+    <option value="{{ p.empno }}"{% if person and p.empno == person.empno %} selected{% endif %}>{{ p.full_name }} · {{ p.empno }}</option>
+    {% endfor %}
+  </select>
+  <select name="department" class="filter-select" aria-label="Department">
+    <option value="">All departments</option>
+    {% for d in departments %}
+    <option value="{{ d.deptcode }}"{% if department and d.deptcode == department.deptcode %} selected{% endif %}>{{ d.deptname or d.deptcode }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit" class="btn btn-outline">Show</button>
+  {% if person or department %}<a class="link-button" href="{{ clear_url }}">Clear</a>{% endif %}
+</form>
+
+{% if not groups %}
+<p class="list-summary" data-empty>No job records match.</p>
+{% else %}
+{% set columns = 4 if show_salary else 3 %}
+<div class="data-table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        {# On phones the date moves above the job, and the department under it #}
+        <th scope="col" class="phone-hide">Effective</th>
+        <th scope="col">Job</th>
+        <th scope="col" class="phone-hide">Department</th>
+        {% if show_salary %}<th scope="col" class="num">Salary</th>{% endif %}
+      </tr>
+    </thead>
+    {% for g in groups %}
+    <tbody class="emp-group" data-empno="{{ g.empno }}">
+      <tr class="group-row">
+        <th scope="colgroup" colspan="{{ columns }}">{{ g.full_name }}<span class="group-meta">{{ g.empno }} · hired {{ g.hiredate.isoformat() if g.hiredate else '—' }}{% if g.sepdate %} · left {{ g.sepdate.isoformat() }}{% endif %}</span></th>
+      </tr>
+      {% for r in g.rows %}
+      <tr data-effdate="{{ r.effdate.isoformat() }}"{% if show_salary %} data-salary="{{ r.salary if r.salary is not none else '' }}"{% endif %}>
+        <td class="date-cell phone-hide">{{ r.effdate.isoformat() }}</td>
+        <td class="text-col"><span class="line-date phone-only">{{ r.effdate.isoformat() }}</span>{{ r.jobdesc or r.jobcode }}<span class="sub-line phone-only">{{ r.deptname or r.deptcode or '' }}</span></td>
+        <td class="phone-hide">{{ r.deptname or r.deptcode or '' }}</td>
+        {% if show_salary %}<td class="num">{{ '{:,.2f}'.format(r.salary) if r.salary is not none else '' }}</td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endblock %}

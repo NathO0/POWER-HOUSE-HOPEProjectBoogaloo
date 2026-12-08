@@ -30,7 +30,7 @@
   .list-toolbar select { padding: 0.6rem 0.8rem; font: inherit; }
   /* A list with several filters: the search box on its own row, then the filters share the next one */
   .list-toolbar .toolbar-break { flex-basis: 100%; height: 0; }
-  .list-toolbar .filter-select { flex: 1 1 12.5rem; max-width: 16rem; }  /* wide enough for its longest label */
+  .list-toolbar .filter-select { flex: 1 1 12.5rem; max-width: 16rem; min-width: 0; }  /* wide enough for its longest label; min-width 0 lets a long option shrink on phones */
   /* A labelled filter box, such as a date range (Sales) */
   .list-toolbar .filter-field { display: flex; flex: 1 1 12.5rem; max-width: 16rem; align-items: center; gap: 0.5rem; }
   .list-toolbar .filter-field span { min-width: 2.6rem; font-size: 0.9rem; color: var(--muted, #55625d); }  /* From and To line up */
