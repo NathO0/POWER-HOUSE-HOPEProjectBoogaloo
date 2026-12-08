@@ -5,26 +5,26 @@
 ## 1. Project Summary
 Four sprints of two weeks each (8 weeks) to build the HOPE information system: user management and rights, customer, product and price history, human resources, sales and payments, reports, and an audit log.
 
-## 2. Results by Sprint (as of December 8, 2026; recount before submitting)
+## 2. Results by Sprint
 
 | Sprint | Planned | Merged | Velocity |
 |---|---|---|---|
-| 1 | 30 | 24 | 80% |
+| 1 | 30 | 29 | 97% |
 | 2 | 30 | 19 | 63% |
-| 3 | 30 | 9 | 30% |
-| 4 | 30 | 6 | 20% |
-| **Total** | **120** | **58** | **48%** |
+| 3 | 30 | 19 | 63% |
+| 4 | 30 | 14 | 47% |
+| **Total** | **120** | **81** | **68%** |
 
-## 3. Results by Role (recount before submitting)
+## 3. Results by Role
 
 | Role | Member | Planned | Merged |
 |---|---|---|---|
-| Developer | Reinz Dumalag | 32 | 16 |
+| Developer | Reinz Dumalag | 32 | 32 |
 | DB Admin | Nathaniel Ong | 24 | 24 |
-| Tester | Michael Sibulo | 24 | 1 |
-| UI/UX Designer | Mark Despi | 20 | 4 |
-| Scrum Master | Russ Brian Vestil | 20 | 13 |
-| **Team** | | **120** | **58** |
+| Tester | Michael Sibulo | 24 | 5 |
+| UI/UX Designer | Mark Despi | 20 | 5 |
+| Scrum Master | Russ Brian Vestil | 20 | 15 |
+| **Team** | | **120** | **81** |
 
 ## 4. What Was Delivered
 - Repository with branch protection, PR and issue templates
@@ -34,7 +34,9 @@ Four sprints of two weeks each (8 weeks) to build the HOPE information system: u
 - [add what else is finished by the end]
 
 ## 5. What Was Not Delivered
-- [list unmerged tasks by role at the end]
+- Tester: 19 tasks (S1-TST-04, S2-TST-01 to TST-06, S3-TST-01 to TST-06, S4-TST-01 to TST-06)
+- UI/UX Designer: 15 tasks (S2-UIX-01 to UIX-05, S3-UIX-01 to UIX-05, S4-UIX-01 to UIX-05)
+- Scrum Master: S4-SM-01 to SM-05, until their PRs are merged
 
 ## 6. Final Retrospective
 
