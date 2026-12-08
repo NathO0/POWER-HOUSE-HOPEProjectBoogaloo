@@ -25,7 +25,7 @@
 - [x] Final report is written (S4-SM-05)
 - [x] Every task in the Task Plan has a merged PR link
 
-**Known issues:** Developer and DB Admin work is complete. Tester Sprint 3 and Sprint 4 tasks (test cases, regression, end-to-end test, sign-off) and UI/UX Designer Sprint 2 to Sprint 4 tasks have no PRs yet. Update this list after the final merge.
+**Known issues:** Developer and DB Admin work is complete. Tester has 19 tasks not merged and UI/UX Designer has 15 tasks not merged. Update this list after the final merge.
 
 ## 2. Demo Script (about 10 minutes)
 
