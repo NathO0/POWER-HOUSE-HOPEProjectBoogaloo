@@ -17,6 +17,11 @@ MAX_ADDRESS = 50
 PAY_TERMS = ("COD", "30D", "45D")
 CUSTNO_RE = re.compile(r"[A-Za-z0-9]{1,5}")
 
+# The right behind each action (S1-DBA-05 catalogue). The buttons and the server
+# checks both read this table, so they cannot disagree.
+RIGHTS = {"add": "customers.add", "edit": "customers.edit", "delete": "customers.delete"}
+DELETE_RIGHT_NAME = "Delete Customer"
+
 # What create_customer, update_customer, delete_customer and restore_customer report
 OK = "ok"
 NOT_FOUND = "not_found"

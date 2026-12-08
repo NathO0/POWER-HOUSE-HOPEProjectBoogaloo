@@ -4,9 +4,10 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from app.audit import audit_name
 from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
-from app.permissions import module_required, right_required, roles_required
+from app.permissions import action_flags, checks_module_inside, module_required, right_required, roles_required
 from app.products import (
     DEFAULT_SORT,
+    DELETE_RIGHT_NAME,
     DELETED_DUPLICATE,
     DUPLICATE,
     MAX_DESCRIPTION,
@@ -14,16 +15,20 @@ from app.products import (
     MAX_SEARCH,
     NOT_FOUND,
     PRODCODE_RE,
+    RIGHTS,
     SORT_COLUMNS,
     UNIT_NAMES,
     UNITS,
     clean_product,
+    product_detail,
     create_product,
     get_product,
     product_page,
     set_product_deleted,
     update_product,
 )
+from app.prices import RIGHTS as PRICE_RIGHTS
+from app.prices import price_page
 from app.records import change_response, restore_hint
 from app.security import current_user, login_required
 
@@ -31,11 +36,13 @@ from app.security import current_user, login_required
 products_bp = Blueprint("products", __name__)
 
 NOT_FOUND_MESSAGE = "Product not found."
+RECENT_PRICES = 5  # prices shown on the product page
 FIX_FIELDS = "Please fix the highlighted fields."
 
 
 @products_bp.get("/products")
 @login_required
+@checks_module_inside("product")
 def product_list():
     user = current_user()
     modules = module_access(user)
@@ -99,11 +106,46 @@ def product_list():
         clear_link=link(q=None, unit=None, page=None),
         see_deleted=see_deleted,
         unit_names=UNIT_NAMES,
-        # The buttons follow the rights. The server checks them again on every save.
-        can_add="products.add" in granted,
-        can_edit="products.edit" in granted,
-        can_delete="products.delete" in granted,
-        can_restore=see_deleted and "products.delete" in granted,
+        # The buttons follow the rights (RIGHTS in app/products.py), and the routes
+        # below check the same rights again on every save.
+        **action_flags(granted, RIGHTS, see_deleted),
+        form_units=UNITS,
+        limits={"prodcode": MAX_PRODCODE, "description": MAX_DESCRIPTION},
+    )
+
+
+@products_bp.get("/products/<prodcode>")
+@login_required
+@checks_module_inside("product")
+def product_view(prodcode):
+    """One product with its current price (S2-DEV-08). Users cannot open a deleted product."""
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "product"), None)
+    if module is None or not module["accessible"]:
+        abort(403)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
+    see_deleted = user["role_code"] in SEE_DELETED_ROLES
+
+    code = prodcode.upper()
+    if not PRODCODE_RE.fullmatch(code):
+        abort(404)
+    product = product_detail(code, with_deleted=see_deleted)
+    if product is None:
+        abort(404)
+
+    # The latest prices, newest date first. The full list is on the price history page.
+    recent = price_page("", code, "effdate", True, 1, page_size=RECENT_PRICES)
+    price_flags = action_flags(granted, PRICE_RIGHTS, see_deleted)
+    return render_template(
+        "product.html",
+        nav=build_nav(user, modules),
+        product=product,
+        recent=recent,
+        see_deleted=see_deleted,
+        unit_names=UNIT_NAMES,
+        **action_flags(granted, RIGHTS, see_deleted),
+        can_add_price=price_flags["can_add"] and not product["is_deleted"],
         form_units=UNITS,
         limits={"prodcode": MAX_PRODCODE, "description": MAX_DESCRIPTION},
     )
@@ -125,7 +167,7 @@ def api_get_product(prodcode):
 
 
 @products_bp.post("/api/products")
-@right_required("products.add")
+@right_required(RIGHTS["add"])
 def api_add_product():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -146,14 +188,14 @@ def api_add_product():
         message = f"Product code {values['prodcode']} already exists."
         return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
     if result == DELETED_DUPLICATE:
-        where = restore_hint(user, "products.delete", "Delete Product")
+        where = restore_hint(user, RIGHTS["delete"], DELETE_RIGHT_NAME)
         message = f"Product code {values['prodcode']} belongs to a deleted product. {where}"
         return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
     return jsonify(ok=True, product=values), 201
 
 
 @products_bp.patch("/api/products/<prodcode>")
-@right_required("products.edit")
+@right_required(RIGHTS["edit"])
 def api_edit_product(prodcode):
     if not PRODCODE_RE.fullmatch(prodcode):
         return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
@@ -191,13 +233,13 @@ def change_deleted(prodcode, deleted):
 
 
 @products_bp.delete("/api/products/<prodcode>")
-@right_required("products.delete")
+@right_required(RIGHTS["delete"])
 def api_delete_product(prodcode):
     return change_deleted(prodcode, True)
 
 
 @products_bp.post("/api/products/<prodcode>/restore")
 @roles_required(*SEE_DELETED_ROLES)
-@right_required("products.delete")
+@right_required(RIGHTS["delete"])
 def api_restore_product(prodcode):
     return change_deleted(prodcode, False)

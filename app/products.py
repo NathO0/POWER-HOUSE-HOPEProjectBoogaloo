@@ -1,7 +1,7 @@
 import re
 
 from app.db import get_connection
-from app.listing import STATUS_CONDITIONS, STATUSES, clean_text, like_pattern, page_bounds, split_stamp
+from app.listing import STATUS_CONDITIONS, STATUSES, TODAY_SQL, clean_text, like_pattern, page_bounds, split_stamp
 from app.records import set_record_deleted
 
 PAGE_SIZE = 25
@@ -15,6 +15,11 @@ MAX_DESCRIPTION = 30
 UNITS = ("pc", "ea", "mtr", "pkg", "ltr")
 UNIT_NAMES = {"pc": "piece", "ea": "each", "mtr": "meter", "pkg": "package", "ltr": "liter"}
 PRODCODE_RE = re.compile(r"[A-Za-z0-9]{1,6}")
+
+# The right behind each action (S1-DBA-05 catalogue). The buttons and the server
+# checks both read this table, so they cannot disagree.
+RIGHTS = {"add": "products.add", "edit": "products.edit", "delete": "products.delete"}
+DELETE_RIGHT_NAME = "Delete Product"
 
 # What create_product and update_product report
 OK = "ok"
@@ -252,3 +257,45 @@ def set_product_deleted(prodcode, deleted, actor_name):
     product does not restore its prices either.
     """
     return set_record_deleted("product", prodcode, deleted, actor_name)
+
+
+def product_detail(prodcode, with_deleted):
+    """Everything the product page shows (S2-DEV-08), or None if there is no such
+    product (or it is deleted and with_deleted is False).
+
+    current_price is price_as_of() for today in Philippine time, the same value as
+    the list and every report, and current_since the date that price started.
+    next_price and next_date are the next scheduled change, if there is one.
+    price_count counts the active prices, and sale_lines the active sale lines.
+    """
+    source = "product" if with_deleted else "product_active"
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                f"""SELECT p.prodcode, p.description, p.unit, p.is_deleted, p.stamp,
+                           price_as_of(p.prodcode),
+                           (SELECT max(effdate) FROM pricehist
+                             WHERE prodcode = p.prodcode AND NOT is_deleted AND effdate <= {TODAY_SQL}),
+                           n.effdate, n.unitprice,
+                           (SELECT count(*) FROM pricehist WHERE prodcode = p.prodcode AND NOT is_deleted),
+                           (SELECT count(*) FROM salesdetail d JOIN sales s ON s.transno = d.transno
+                             WHERE d.prodcode = p.prodcode AND NOT d.is_deleted AND NOT s.is_deleted)
+                      FROM {source} p
+                      LEFT JOIN LATERAL (
+                           SELECT effdate, unitprice FROM pricehist
+                            WHERE prodcode = p.prodcode AND NOT is_deleted AND effdate > {TODAY_SQL}
+                            ORDER BY effdate LIMIT 1) n ON TRUE
+                     WHERE p.prodcode = %s""",
+                (prodcode,),
+            )
+            r = cur.fetchone()
+    finally:
+        conn.close()
+    if r is None:
+        return None
+    return {
+        "prodcode": r[0], "description": r[1], "unit": r[2], "is_deleted": r[3], "stamp": r[4],
+        "stamp_parts": split_stamp(r[4]), "current_price": r[5], "current_since": r[6],
+        "next_date": r[7], "next_price": r[8], "price_count": r[9], "sale_lines": r[10],
+    }

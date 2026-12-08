@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}{{ product.prodcode }} {{ product.description or '' }} | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'product' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main" data-product-page="{{ product.prodcode }}" data-see-deleted="{{ 'yes' if see_deleted else 'no' }}">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('products.product_list') }}">Products</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ product.prodcode }}</span>
+      </nav>
+
+      <div class="list-head">
+        <div>
+          <h1>{{ product.description or product.prodcode }}</h1>
+          <p class="sub-head">{{ product.prodcode }} · sold per {{ unit_names.get(product.unit, product.unit) }} ({{ product.unit }})</p>
+        </div>
+        <div class="head-actions">
+          {% if product.is_deleted %}
+            {% if can_restore %}<button type="button" class="btn btn-solid" data-restore="{{ product.prodcode }}" data-name="{{ product.description }}">Restore</button>{% endif %}
+          {% else %}
+            {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ product.prodcode }}">Edit</button>{% endif %}
+            {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ product.prodcode }}" data-name="{{ product.description }}">Delete</button>{% endif %}
+          {% endif %}
+        </div>
+      </div>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      <section class="price-panel{% if product.is_deleted %} is-deleted{% endif %}" aria-labelledby="priceTodayLabel">
+        <div class="price-main">
+          <span class="card-label" id="priceTodayLabel">Current price</span>
+          {% if product.current_price is not none %}
+          <strong class="price-big" data-current-price>{{ '{:,.2f}'.format(product.current_price) }}</strong>
+          <span class="cell-sub" data-current-since>per {{ product.unit }}, since {{ product.current_since.isoformat() }}</span>
+          {% else %}
+          <strong class="price-big" data-current-price>—</strong>
+          <span class="cell-sub">No price applies today.{% if can_add_price %} <a href="{{ url_for('prices.price_list', product=product.prodcode) }}">Add a price</a>{% endif %}</span>
+          {% endif %}
+        </div>
+        {% if product.next_date %}
+        <div class="price-next" data-next-price>
+          <span class="chip chip-soon">Scheduled</span>
+          <span>Changes to <strong>{{ '{:,.2f}'.format(product.next_price) }}</strong> on {{ product.next_date.isoformat() }}</span>
+        </div>
+        {% endif %}
+        <dl class="price-facts">
+          <div><dt>Prices on file</dt><dd data-price-count>{{ product.price_count }}</dd></div>
+          <div><dt>Sold in</dt><dd data-sale-lines>{{ product.sale_lines }} sale line{{ '' if product.sale_lines == 1 else 's' }}</dd></div>
+          {% if see_deleted %}
+          <div><dt>Status</dt><dd>{% if product.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</dd></div>
+          <div><dt>Last change</dt><dd class="stamp-cell">{% if product.stamp_parts %}<span class="stamp-action">{{ product.stamp_parts.action }}</span><span class="stamp-at">{{ product.stamp_parts.at }}</span><span class="stamp-by" title="{{ product.stamp_parts.by }}">{{ product.stamp_parts.by }}</span>{% else %}{{ product.stamp or '—' }}{% endif %}</dd></div>
+          {% endif %}
+        </dl>
+      </section>
+
+      <div class="section-head">
+        <h2>Recent prices</h2>
+        <a class="btn btn-outline" href="{{ url_for('prices.price_list', product=product.prodcode) }}">{% if can_add_price %}Manage prices{% else %}Price history{% endif %}</a>
+      </div>
+      {% if recent.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th scope="col">Effective date</th><th scope="col" class="num">Unit price</th><th scope="col">Applies</th></tr>
+          </thead>
+          <tbody>
+            {% for h in recent.rows %}
+            <tr data-price="{{ h.prodcode }}/{{ h.effdate.isoformat() }}" data-phase="{{ h.phase }}">
+              <td class="date-cell">{{ h.effdate.isoformat() }}</td>
+              <td class="num">{{ '{:,.2f}'.format(h.unitprice) }}</td>
+              <td>
+                {% if h.phase == 'current' %}<span class="chip chip-on">Today</span>
+                {% elif h.phase == 'scheduled' %}<span class="chip chip-soon">Scheduled</span>
+                {% else %}<span class="chip chip-past">Earlier</span>{% endif %}
+                {% if h.sale_lines %}<span class="cell-sub">Used by {{ h.sale_lines }} sale line{{ '' if h.sale_lines == 1 else 's' }}</span>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if recent.total > recent.rows|length %}<p class="list-summary">The {{ recent.rows|length }} latest of {{ recent.total }} prices. <a href="{{ url_for('prices.price_list', product=product.prodcode) }}">See all</a></p>{% endif %}
+      {% else %}
+      <p class="list-summary">This product has no active prices.</p>
+      {% endif %}
+    </main>
+  </div>
+</div>
+
+{% if can_edit and not product.is_deleted %}{% include "partials/_product_edit_dialog.html" %}{% endif %}
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmProduct' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/products.js') }}"></script>
+{% endif %}
+{% endblock %}

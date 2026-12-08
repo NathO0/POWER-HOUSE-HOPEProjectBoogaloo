@@ -50,6 +50,10 @@ def create_app():
     from app.routes.prices import prices_bp
     app.register_blueprint(prices_bp)
 
+    # Developer commands, such as `flask --app app rights` (see app/cli.py)
+    from app.cli import register as register_commands
+    register_commands(app)
+
     # One database connection per request, closed when the request ends (see app/db.py)
     from app.db import close_request_connection
     app.teardown_appcontext(close_request_connection)

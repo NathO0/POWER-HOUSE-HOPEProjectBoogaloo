@@ -4,17 +4,19 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from app.audit import audit_name
 from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
-from app.permissions import module_required, right_required, roles_required
+from app.permissions import action_flags, checks_module_inside, module_required, right_required, roles_required
 from app.prices import (
     ALREADY_ACTIVE,
     ALREADY_DELETED,
     DEFAULT_SORT,
+    DELETE_RIGHT_NAME,
     DELETED_DUPLICATE,
     DUPLICATE,
     MAX_SEARCH,
     NOT_FOUND,
     PRODUCT_DELETED,
     PRODUCT_NOT_FOUND,
+    RIGHTS,
     SORT_COLUMNS,
     USED_BY_SALES,
     WOULD_REPRICE_SALES,
@@ -44,6 +46,7 @@ SERVER_ERROR = "Server error. Please try again."
 
 @prices_bp.get("/prices")
 @login_required
+@checks_module_inside("product")
 def price_list():
     user = current_user()
     modules = module_access(user)
@@ -97,8 +100,10 @@ def price_list():
     def status_link(key):
         return link(status=key if key != default_status else None, page=None)
 
+    # The buttons follow the rights (RIGHTS in app/prices.py), and the routes below
+    # check the same rights again. A deleted product's prices are read-only.
     product_is_active = product is None or not product["is_deleted"]
-    can_add = "products.priceAdd" in granted and product_is_active
+    flags = {name: allowed and product_is_active for name, allowed in action_flags(granted, RIGHTS, see_deleted).items()}
     return render_template(
         "prices.html",
         nav=build_nav(user, modules),
@@ -114,13 +119,9 @@ def price_list():
         clear_link=link(q=None, page=None),
         see_deleted=see_deleted,
         unit_names=UNIT_NAMES,
-        # The buttons follow the rights. The server checks them again on every save.
-        can_add=can_add,
-        can_edit="products.priceEdit" in granted and product_is_active,
-        can_delete="products.priceDelete" in granted and product_is_active,
-        can_restore=see_deleted and "products.priceDelete" in granted and product_is_active,
-        choices=product_choices() if can_add and product is None else [],
-        today=today().isoformat() if can_add else None,
+        **flags,
+        choices=product_choices() if flags["can_add"] and product is None else [],
+        today=today().isoformat() if flags["can_add"] else None,
     )
 
 
@@ -154,12 +155,12 @@ def _taken_date_answer(result, user, code, day):
     if result == DUPLICATE:
         message = f"Product {code} already has a price dated {day}. Edit that price instead."
     else:
-        message = f"A deleted price of product {code} is dated {day}. " + restore_hint(user, "products.priceDelete", "Delete Price")
+        message = f"A deleted price of product {code} is dated {day}. " + restore_hint(user, RIGHTS["delete"], DELETE_RIGHT_NAME)
     return jsonify(ok=False, error=message, errors={"effdate": message}), 409
 
 
 @prices_bp.post("/api/prices")
-@right_required("products.priceAdd")
+@right_required(RIGHTS["add"])
 def api_add_price():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -196,7 +197,7 @@ def api_add_price():
 
 
 @prices_bp.patch("/api/prices/<prodcode>/<effdate>")
-@right_required("products.priceEdit")
+@right_required(RIGHTS["edit"])
 def api_edit_price(prodcode, effdate):
     key = _key_from_url(prodcode, effdate)
     if key is None:
@@ -279,13 +280,13 @@ def change_deleted(prodcode, effdate, deleted):
 
 
 @prices_bp.delete("/api/prices/<prodcode>/<effdate>")
-@right_required("products.priceDelete")
+@right_required(RIGHTS["delete"])
 def api_delete_price(prodcode, effdate):
     return change_deleted(prodcode, effdate, True)
 
 
 @prices_bp.post("/api/prices/<prodcode>/<effdate>/restore")
 @roles_required(*SEE_DELETED_ROLES)
-@right_required("products.priceDelete")
+@right_required(RIGHTS["delete"])
 def api_restore_price(prodcode, effdate):
     return change_deleted(prodcode, effdate, False)

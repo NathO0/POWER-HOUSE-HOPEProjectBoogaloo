@@ -81,10 +81,19 @@
   }
 
   // ---- Delete and Restore: one confirm dialog for both (forms.js) ----
+  // On the product page, a person who cannot see deleted products goes back to the
+  // list after a delete, because the page they were on is now hidden from them.
+  const productPage = document.querySelector("[data-product-page]");
   wireDeleteRestore({
     modal: document.getElementById("confirmProductModal"),
     noun: "Product",
     api: "/api/products/",
     noteKey: "productNote",
+    afterChange: productPage
+      ? (deleting) => {
+          if (deleting && productPage.dataset.seeDeleted !== "yes") window.location.href = "/products";
+          else window.location.reload();
+        }
+      : undefined,
   });
 })();
