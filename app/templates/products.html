@@ -20,7 +20,7 @@
         <h1>Products</h1>
         {% if can_add %}<button type="button" class="btn btn-solid" id="addProductButton">Add Product</button>{% endif %}
       </div>
-      <p class="lead">Search the products and filter them by unit. The price shown is the one that applies today.{% if see_deleted %} Deleted products stay on the Inactive tab.{% endif %}</p>
+      <p class="lead">Search the products and filter them by unit. The price shown is the one that applies today.{% if see_deleted %} Deleted products stay on the Inactive tab, where they can be restored.{% endif %}{% if can_delete %} A product with prices or sales cannot be deleted until those are deleted first.{% endif %}</p>
       <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('products.product_list') }}" role="search">
@@ -59,7 +59,7 @@
               </th>
               {% endfor %}
               {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
-              {% if can_edit %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -70,9 +70,14 @@
               <td><abbr title="{{ unit_names.get(p.unit, p.unit) }}">{{ p.unit or '—' }}</abbr></td>
               <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</td>
               {% if see_deleted %}{% with row = p %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
-              {% if can_edit %}
+              {% if can_edit or can_delete or can_restore %}
               <td class="row-actions actions-col">
-                {% if not p.is_deleted %}<button type="button" class="btn btn-outline" data-edit="{{ p.prodcode }}">Edit</button>{% endif %}
+                {% if p.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ p.prodcode }}" data-name="{{ p.description }}">Restore</button>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ p.prodcode }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ p.prodcode }}" data-name="{{ p.description }}">Delete</button>{% endif %}
+                {% endif %}
               </td>
               {% endif %}
             </tr>
@@ -150,7 +155,9 @@
 </div>
 {% endif %}
 
-{% if can_add or can_edit %}
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmProduct' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
 <script src="{{ url_for('static', filename='js/forms.js') }}"></script>
 <script src="{{ url_for('static', filename='js/products.js') }}"></script>
 {% endif %}

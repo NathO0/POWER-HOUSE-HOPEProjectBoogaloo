@@ -1,9 +1,8 @@
 import re
 
-from psycopg2 import errors
-
 from app.db import get_connection
 from app.listing import CONTROL_CHARS, STATUSES, like_pattern, page_bounds, split_stamp
+from app.records import set_record_deleted
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -23,9 +22,6 @@ OK = "ok"
 NOT_FOUND = "not_found"
 DUPLICATE = "duplicate"
 DELETED_DUPLICATE = "deleted_duplicate"  # the number belongs to a deleted customer
-ALREADY_DELETED = "already_deleted"
-ALREADY_ACTIVE = "already_active"
-HAS_SALES = "has_sales"  # the database refused the delete: the customer still has active sales
 
 # What each sort key orders by. Only these fixed pieces are ever put into the
 # SQL text, never anything taken from the request.
@@ -248,34 +244,7 @@ def update_customer(custno, custname, address, payterm, actor_name):
 def set_customer_deleted(custno, deleted, actor_name):
     """Soft-delete (deleted=True) or restore (deleted=False) one customer.
 
-    Returns {"result": OK}, {"result": NOT_FOUND}, {"result": ALREADY_DELETED} or
-    {"result": ALREADY_ACTIVE} when there is nothing to change, or, for a delete,
-    {"result": HAS_SALES, "detail": ...} when the customer still has active sales.
-
-    The database decides about the sales (S2-DBA-04): its trigger refuses the
-    delete with error code 23503 and the constraint name has_active_children, and
-    its DETAIL says how many sales are in the way. Both are checked, because 23503
-    is also the code of an ordinary foreign key error. Restoring is never refused.
-    The triggers on the customer table write the DELETE or RESTORE stamp and the
-    audit_log entry, using the name given to app.username.
+    See set_record_deleted in app/records.py. A customer with active sales cannot
+    be deleted (HAS_CHILDREN, with the database's reason in "detail").
     """
-    conn = get_connection()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute("SELECT set_config('app.username', %s, true)", (actor_name,))
-            # Lock the row, so two people clicking at once take turns
-            cur.execute("SELECT is_deleted FROM customer WHERE custno = %s FOR UPDATE", (custno,))
-            row = cur.fetchone()
-            if row is None:
-                return {"result": NOT_FOUND}
-            if row[0] == deleted:
-                return {"result": ALREADY_DELETED if deleted else ALREADY_ACTIVE}
-            cur.execute("UPDATE customer SET is_deleted = %s WHERE custno = %s", (deleted, custno))
-            return {"result": OK}
-    except errors.ForeignKeyViolation as error:
-        # The block above has already rolled the transaction back
-        if not deleted or error.diag.constraint_name != "has_active_children":
-            raise
-        return {"result": HAS_SALES, "detail": error.diag.message_detail or ""}
-    finally:
-        conn.close()
+    return set_record_deleted("customer", custno, deleted, actor_name)

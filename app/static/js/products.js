@@ -1,6 +1,6 @@
 (function () {
   // callApi, openModal, submitForm and the notes live in forms.js, shared with the customer screen
-  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote } = window.HopeForms;
+  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore } = window.HopeForms;
   const addModal = document.getElementById("addProductModal");
   const editModal = document.getElementById("editProductModal");
   const listNote = document.getElementById("listNote");
@@ -79,4 +79,12 @@
       );
     });
   }
+
+  // ---- Delete and Restore: one confirm dialog for both (forms.js) ----
+  wireDeleteRestore({
+    modal: document.getElementById("confirmProductModal"),
+    noun: "Product",
+    api: "/api/products/",
+    noteKey: "productNote",
+  });
 })();

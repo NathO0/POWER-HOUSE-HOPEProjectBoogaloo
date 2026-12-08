@@ -3,13 +3,10 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 
 from app.audit import audit_name
 from app.customers import (
-    ALREADY_ACTIVE,
-    ALREADY_DELETED,
     CUSTNO_RE,
     DEFAULT_SORT,
     DELETED_DUPLICATE,
     DUPLICATE,
-    HAS_SALES,
     MAX_ADDRESS,
     MAX_CUSTNO,
     MAX_NAME,
@@ -26,7 +23,8 @@ from app.customers import (
 )
 from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
-from app.permissions import has_right, module_required, right_required, roles_required
+from app.records import change_response, restore_hint
+from app.permissions import module_required, right_required, roles_required
 from app.security import current_user, login_required
 
 
@@ -34,13 +32,6 @@ customers_bp = Blueprint("customers", __name__)
 
 NOT_FOUND_MESSAGE = "Customer not found."
 FIX_FIELDS = "Please fix the highlighted fields."
-
-
-def can_restore(user):
-    """Restoring undoes a delete, so it takes the Delete Customer right. It also
-    needs a role that can see deleted customers (guide 3.3), because the Restore
-    button lives on the Inactive and All tabs."""
-    return user["role_code"] in SEE_DELETED_ROLES and has_right("customers.delete")
 
 
 @customers_bp.get("/customers")
@@ -157,7 +148,7 @@ def api_add_customer():
         message = f"Customer number {values['custno']} already exists."
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     if result == DELETED_DUPLICATE:
-        where = "Restore it from the Inactive tab." if can_restore(user) else "Ask an admin to restore it."
+        where = restore_hint(user, "customers.delete", "Delete Customer")
         message = f"Customer number {values['custno']} belongs to a deleted customer. {where}"
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     return jsonify(ok=True, customer=values), 201
@@ -197,22 +188,7 @@ def change_deleted(custno, deleted):
     except psycopg2.Error:
         current_app.logger.exception("Deleting a customer failed" if deleted else "Restoring a customer failed")
         return jsonify(ok=False, error="Server error. Please try again."), 500
-
-    result = outcome["result"]
-    if result == NOT_FOUND:
-        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
-    if result == ALREADY_DELETED:
-        return jsonify(ok=False, error=f"Customer {custno} is already deleted."), 409
-    if result == ALREADY_ACTIVE:
-        return jsonify(ok=False, error=f"Customer {custno} is already active."), 409
-    if result == HAS_SALES:
-        # 409 Conflict, not 500: nothing is broken, the customer still has sales
-        return jsonify(
-            ok=False,
-            error=f"Customer {custno} cannot be deleted while it has sales.",
-            detail=outcome["detail"],
-        ), 409
-    return jsonify(ok=True, custno=custno, is_deleted=deleted)
+    return change_response(outcome, "Customer", custno, f"Customer {custno} cannot be deleted while it has sales.")
 
 
 @customers_bp.delete("/api/customers/<custno>")
