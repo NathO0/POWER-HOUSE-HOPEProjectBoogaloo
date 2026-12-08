@@ -155,6 +155,8 @@
   .date-text { white-space: nowrap; }  /* a date never breaks at its hyphens, in text as in tables */
   .item-stamp { margin-top: 0.35rem; }  /* the stamp under a sale item's status (S4-DEV-02) */
   .item-status { margin-top: 0.35rem; }
+  .data-table tfoot .balance-row th, .data-table tfoot .balance-row td { border-bottom: 0; font-weight: 600; }  /* under Paid on the sale page (S4-DEV-03) */
+  .data-table tfoot th .sub-line { font-weight: 400; }
   .product-card, .record-card { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; align-items: center; margin: 1rem 0 0.25rem; padding: 0.9rem 1.1rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
   .product-card.is-deleted, .record-card.is-deleted { background: #f0eae6; }
   .card-label { display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }

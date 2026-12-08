@@ -14,7 +14,9 @@ the primary key also counting deleted rows):
     and litres (mtr, ltr);
   * no line may be worth more than 9,999,999,999.99, and no sale may total more:
     the views hold amounts as numeric(12,2), and one bigger number would make them
-    fail for every sales screen and report.
+    fail for every sales screen and report;
+  * a change that lowers the total (a smaller quantity, a deleted item) may not take it
+    below what has been paid (S4-DEV-03): payments never add up to more than the sale.
 """
 import re
 from decimal import Decimal, InvalidOperation
@@ -46,6 +48,7 @@ LINE_TOO_LARGE = "line_too_large"
 SALE_TOO_LARGE = "sale_too_large"
 ALREADY_DELETED = "already_deleted"
 ALREADY_ACTIVE = "already_active"
+PAID_MORE = "paid_more"                       # detail: (amount paid, the total it would become)
 
 
 def amount_text(amount):
@@ -212,10 +215,21 @@ def _lock_sale(cur, transno):
     return (SALE_DELETED if row[0] else None), row[1]
 
 
+def _paid_problem(cur, transno, new_total):
+    """PAID_MORE when the sale's active payments (sales_balances) would add up to more
+    than new_total, for a change that lowers the total. Otherwise None."""
+    cur.execute("SELECT total_amount, amount_paid FROM sales_balances WHERE transno = %s", (transno,))
+    total, paid = cur.fetchone()
+    if new_total < total and paid > new_total:
+        return {"result": PAID_MORE, "detail": (paid, new_total)}
+    return None
+
+
 def _check_line(cur, transno, prodcode, quantity, salesdate):
     """The checks shared by add, edit and restore: an active product (locked, so it cannot
     be deleted meanwhile), a price on the sale's date, a whole number where the unit
-    needs one, and amounts the views can hold. Returns {"result": ...} or None."""
+    needs one, amounts the views can hold, and a total that still covers the payments.
+    Returns {"result": ...} or None."""
     cur.execute("SELECT is_deleted, unit FROM product WHERE prodcode = %s FOR SHARE", (prodcode,))
     product = cur.fetchone()
     if product is None or product[0]:
@@ -233,9 +247,10 @@ def _check_line(cur, transno, prodcode, quantity, salesdate):
     # The sale's total without this line, plus the line's new amount
     cur.execute("SELECT coalesce(sum(line_amount), 0) FROM salesdetail_amounts WHERE transno = %s AND prodcode <> %s",
                 (transno, prodcode))
-    if cur.fetchone()[0] + amount > MAX_AMOUNT:
+    new_total = cur.fetchone()[0] + amount
+    if new_total > MAX_AMOUNT:
         return {"result": SALE_TOO_LARGE}
-    return None
+    return _paid_problem(cur, transno, new_total)
 
 
 def create_item(transno, values, actor_name):
@@ -264,7 +279,8 @@ def create_item(transno, values, actor_name):
 
 def update_item(transno, prodcode, quantity, actor_name):
     """Change an active line's quantity. Returns {"result": ...}: OK, NOT_FOUND,
-    SALE_DELETED, or a problem from _check_line."""
+    SALE_DELETED, or a problem from _check_line (PAID_MORE for a smaller quantity
+    than the payments allow)."""
     conn = get_connection()
     try:
         with conn, conn.cursor() as cur:
@@ -293,9 +309,10 @@ def update_item(transno, prodcode, quantity, actor_name):
 
 def set_item_deleted(transno, prodcode, deleted, actor_name):
     """Soft-delete (deleted=True) or restore (deleted=False) one line. Returns {"result": ...}:
-    OK, NOT_FOUND, ALREADY_DELETED, ALREADY_ACTIVE, SALE_DELETED, and for a restore a
-    problem from _check_line (the product or its price was deleted since, or the sale
-    would total too much)."""
+    OK, NOT_FOUND, ALREADY_DELETED, ALREADY_ACTIVE, SALE_DELETED, PAID_MORE for a delete
+    that takes the total below the payments, and for a restore a problem from
+    _check_line (the product or its price was deleted since, or the sale would total
+    too much)."""
     conn = get_connection()
     try:
         with conn, conn.cursor() as cur:
@@ -311,10 +328,14 @@ def set_item_deleted(transno, prodcode, deleted, actor_name):
                 return {"result": NOT_FOUND}
             if row[0] == deleted:
                 return {"result": ALREADY_DELETED if deleted else ALREADY_ACTIVE}
-            if not deleted:
+            if deleted:
+                cur.execute("SELECT coalesce(sum(line_amount), 0) FROM salesdetail_amounts WHERE transno = %s AND prodcode <> %s",
+                            (transno, prodcode))
+                found = _paid_problem(cur, transno, cur.fetchone()[0])
+            else:
                 found = _check_line(cur, transno, prodcode, row[1], salesdate)
-                if found:
-                    return found
+            if found:
+                return found
             cur.execute("UPDATE salesdetail SET is_deleted = %s WHERE transno = %s AND prodcode = %s",
                         (deleted, transno, prodcode))
             return {"result": OK, "deleted": deleted}

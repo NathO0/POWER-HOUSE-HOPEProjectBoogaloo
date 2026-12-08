@@ -27,9 +27,6 @@
           <h1>Sale {{ sale.transno }}</h1>
           <p class="sub-head">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }} · {{ sale.custname or sale.custno or '—' }}</p>
         </div>
-        <div class="head-actions">
-          {% if can_add %}<button type="button" class="btn btn-solid" id="addItemButton">Add Item</button>{% endif %}
-        </div>
       </div>
       <p class="note" id="listNote" role="status" hidden></p>
 
@@ -40,6 +37,12 @@
           <div><dt>Salesperson</dt><dd>{{ sale.salesperson or '—' }}<span class="cell-sub">{{ sale.empno }}</span></dd></div>
           <div><dt>Items</dt><dd data-line-count>{{ sale.line_count if sale.line_count is not none else '—' }}</dd></div>
           <div><dt>Total</dt><dd><strong data-sale-total>{{ amount_text(sale.total_amount) }}</strong></dd></div>
+          {# What is paid and owed, from the DB Admin's sales_balances view (S4-DEV-03) #}
+          <div><dt>Paid</dt><dd data-paid>{{ amount_text(balance.amount_paid) if balance else '—' }}</dd></div>
+          <div><dt>Balance</dt><dd>{% if balance %}<strong data-balance>{{ amount_text(balance.balance) }}</strong>
+            {% set chip = {'Paid': 'chip-on', 'Partial': 'chip-soon', 'Unpaid': 'chip-off', 'No Lines': 'chip-past'}[balance.status] | default('chip-past') %}
+            <span class="chip {{ chip }}" data-pay-status>{{ 'No items' if balance.status == 'No Lines' else balance.status }}</span>
+            {% if balance.balance < 0 %}<span class="cell-sub" data-overpaid>Paid {{ amount_text(-balance.balance) }} more than the total</span>{% endif %}{% else %}—{% endif %}</dd></div>
           {% if see_deleted %}
           <div><dt>Status</dt><dd>{% if sale.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</dd></div>
           <div class="fact-wide"><dt>Last change</dt><dd class="cell-sub">{% if sale.stamp_parts %}{{ sale.stamp_parts.action }} {{ sale.stamp_parts.by }}<br>{{ sale.stamp_parts.at }}{% else %}{{ sale.stamp or '—' }}{% endif %}</dd></div>
@@ -47,8 +50,11 @@
         </dl>
       </section>
 
-      <section aria-labelledby="itemsTitle">
-        <div class="section-head"><h2 id="itemsTitle">Items</h2></div>
+      <section aria-labelledby="itemsTitle" data-items-section>
+        <div class="section-head">
+          <h2 id="itemsTitle">Items</h2>
+          {% if can_add %}<button type="button" class="btn btn-solid" id="addItemButton">Add Item</button>{% endif %}
+        </div>
         {% if not can_view_items %}
         <p class="lead" data-items-hidden>The items of a sale and their prices are shown only with the View Sale Details right.</p>
         {% else %}
@@ -109,6 +115,72 @@
           </table>
         </div>
         {% endif %}
+        {% endif %}
+      </section>
+
+      <section aria-labelledby="paymentsTitle" data-payments-section>
+        <div class="section-head">
+          <h2 id="paymentsTitle">Payments</h2>
+          {% if can_pay and owes %}<button type="button" class="btn btn-solid" id="recordPaymentButton">Record Payment</button>{% endif %}
+        </div>
+        <p class="lead">Each payment gets the next official receipt number. It is dated from the sale's date (<span class="date-text">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }}</span>) to today, and is never more than the balance. A wrong payment is deleted and recorded again.</p>
+        {% if not payments %}
+        <p class="list-summary" data-payments-empty>No payments yet.{% if balance and balance.status == 'No Lines' %} A sale without items has nothing to pay.{% elif can_pay and owes %} Record the first one with Record Payment.{% endif %}</p>
+        {% else %}
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                {# On phones the date moves under the receipt number, and the status under it too #}
+                <th scope="col">Receipt</th>
+                <th scope="col" class="phone-hide">Date</th>
+                <th scope="col" class="num">Amount</th>
+                {% if see_deleted %}<th scope="col" class="phone-hide">Status</th>{% endif %}
+                {% if can_delete_payment or can_restore_payment %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for pay in payments %}
+              {% set label = pay.orno ~ ' (' ~ amount_text(pay.amount) ~ ')' %}
+              <tr data-orno="{{ pay.orno }}" data-amount="{{ pay.amount }}"{% if see_deleted %} data-deleted="{{ 'yes' if pay.is_deleted else 'no' }}"{% endif %}{% if pay.is_deleted %} class="row-inactive"{% endif %}>
+                <td>{{ pay.orno }}<span class="sub-line phone-only"><span class="date-text">{{ pay.paydate.isoformat() if pay.paydate else '—' }}</span></span>{% if pay.is_deleted %}<span class="phone-only item-status"><span class="chip chip-off">Inactive</span></span>{% endif %}</td>
+                <td class="date-cell phone-hide">{{ pay.paydate.isoformat() if pay.paydate else '—' }}</td>
+                <td class="num">{{ amount_text(pay.amount) }}</td>
+                {% if see_deleted %}
+                <td class="phone-hide">{% if pay.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}
+                  <div class="stamp-cell item-stamp">{% if pay.stamp_parts %}<span class="stamp-action">{{ pay.stamp_parts.action }}</span><span class="stamp-at">{{ pay.stamp_parts.at }}</span><span class="stamp-by" title="{{ pay.stamp_parts.by }}">{{ pay.stamp_parts.by }}</span>{% else %}{{ pay.stamp or '—' }}{% endif %}</div>
+                </td>
+                {% endif %}
+                {% if can_delete_payment or can_restore_payment %}
+                <td class="row-actions actions-col">
+                  {% if pay.is_deleted %}
+                    {% if can_restore_payment %}<button type="button" class="btn btn-outline" data-restore="{{ pay.orno }}" data-label="{{ label }}" aria-label="Restore payment {{ label }}">Restore</button>{% endif %}
+                  {% elif can_delete_payment %}<button type="button" class="btn btn-danger" data-delete="{{ pay.orno }}" data-label="{{ label }}" aria-label="Delete payment {{ label }}">Delete</button>{% endif %}
+                </td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+            {% if balance %}
+            <tfoot>
+              <tr class="total-row">
+                <th scope="row">Paid<span class="sub-line">{{ balance.payment_count }} payment{{ 's' if balance.payment_count != 1 }}</span></th>
+                <td class="phone-hide"></td>
+                <td class="num"><strong>{{ amount_text(balance.amount_paid) }}</strong></td>
+                {% if see_deleted %}<td class="phone-hide"></td>{% endif %}
+                {% if can_delete_payment or can_restore_payment %}<td class="actions-col"></td>{% endif %}
+              </tr>
+              <tr class="balance-row">
+                <th scope="row">Balance</th>
+                <td class="phone-hide"></td>
+                <td class="num"><strong>{{ amount_text(balance.balance) }}</strong></td>
+                {% if see_deleted %}<td class="phone-hide"></td>{% endif %}
+                {% if can_delete_payment or can_restore_payment %}<td class="actions-col"></td>{% endif %}
+              </tr>
+            </tfoot>
+            {% endif %}
+          </table>
+        </div>
         {% endif %}
       </section>
     </main>
@@ -183,11 +255,49 @@
 </div>
 {% endif %}
 
-{% if can_delete or can_restore %}{% set confirm_id = 'confirmItem' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+{% if can_pay and owes %}
+<div class="overlay" id="recordPaymentModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="recordPaymentTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="recordPaymentTitle">Record Payment</h2>
+    <p class="sub">Sale {{ sale.transno }} for {{ sale.custname or sale.custno }}. The balance is <strong>{{ amount_text(balance.balance) }}</strong>; a payment can be that much or less.</p>
+    <form>
+      <div class="field">
+        <label for="paymentNumber">Receipt number</label>
+        <input type="text" id="paymentNumber" value="{{ next_orno or '—' }}" disabled aria-describedby="paymentNumberHelp">
+        <p class="field-help" id="paymentNumberHelp">Given automatically when you save. If someone else saves first, you get the next one.</p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="paymentDate">Payment date</label>
+          <input type="date" id="paymentDate" name="paydate" min="{{ sale.salesdate.isoformat() }}" max="{{ today }}" data-today="{{ today }}" required>
+          <p class="field-error" data-error-for="paydate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="paymentAmount">Amount</label>
+          <input type="text" id="paymentAmount" name="amount" inputmode="decimal" autocomplete="off" maxlength="16" required data-balance="{{ balance.balance }}" aria-describedby="paymentAmountHelp">
+          <p class="field-help" id="paymentAmountHelp">Filled in with the balance. Change it for a part payment.</p>
+          <p class="field-error" data-error-for="amount" hidden></p>
+        </div>
+      </div>
+      <p class="amount-preview">Balance after this payment <output data-left-out>—</output></p>
+      <button type="submit" class="btn btn-solid btn-full">Record Payment</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
 
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmItem' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+{% if can_delete_payment or can_restore_payment %}
+{% with confirm_id = 'confirmPayment', can_restore = can_restore_payment %}{% include "partials/_confirm_dialog.html" %}{% endwith %}
+{% endif %}
+
+{# forms.js and sale.js always load: sale.js shows the note a save leaves, and runs Payments #}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/sale.js') }}"></script>
 {% if can_add or can_edit or can_delete or can_restore %}
 <script id="wholeUnits" type="application/json">{{ whole_units | tojson }}</script>
-<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
 <script src="{{ url_for('static', filename='js/saleitems.js') }}"></script>
 {% endif %}
 {% endblock %}

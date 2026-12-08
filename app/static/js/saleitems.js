@@ -1,14 +1,14 @@
 (function () {
   // callApi, openModal, submitForm, the notes and the confirm dialog live in forms.js
-  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore } = window.HopeForms;
+  const { callApi, openModal, clearErrors, submitForm, leaveNote, wireDeleteRestore } = window.HopeForms;
   const page = document.querySelector("[data-sale]");
   const transno = page.dataset.sale;
   const api = "/api/sales/" + encodeURIComponent(transno) + "/items";
   const listNote = document.getElementById("listNote");
   const wholeUnits = JSON.parse(document.getElementById("wholeUnits").textContent);
 
-  // All text from the server goes in with textContent, never as HTML.
-  showLeftNote("itemNote", listNote);
+  // All text from the server goes in with textContent, never as HTML. The note a save
+  // leaves is shown by sale.js, which every sale page loads.
 
   function money(cents) {
     return (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -116,6 +116,7 @@
   // ---- Delete and Restore: one confirm dialog for both (forms.js) ----
   wireDeleteRestore({
     modal: document.getElementById("confirmItemModal"),
+    scope: document.querySelector("[data-items-section]"), // the payments have Delete buttons too
     noun: "Item",
     api: api + "/",
     noteKey: "itemNote",

@@ -375,7 +375,7 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
   - **The transaction number is given automatically**: `TR` and six digits, one more than the highest number used so far, deleted sales included, so a number is never given twice. The dialog shows the next number, and the server fixes it when the sale is saved. Saves at the same moment take turns (a lock), so two never get the same number. Numbers in any other form (a test row such as `TEST9999`) are not counted.
   - **Customer**: active customers only. **Salesperson**: only employees who work here on the sale date, hired on or before it and not yet left. The list changes with the date, and the server checks again. This is the other half of the S3-DEV-05 rule: a separation date can never fall before that person's last sale.
   - The customer and the salesperson are locked while the sale is saved, so neither can be deleted, and the salesperson's separation date cannot move, at the same moment.
-- **Not in any Sprint 4 task yet: Edit Sale and Delete Sale** (`sales.edit`, `sales.delete`). Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over).
+- **Not in any Sprint 4 task yet: Edit Sale and Delete Sale** as screens. Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over). Their rights (`sales.edit`, `sales.delete`) are used for payments for now (S4-DEV-03).
 
 ### Sale page and items (S4-DEV-02)
 
@@ -391,6 +391,21 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **Locks.** Changes to one sale's items take turns (the sale row is locked), so two people cannot add the same product, or push the total over the limit, at the same moment. Adding, editing and restoring an item also lock the product, as Price history does, so a price cannot change for the sale's date while an item is being saved, and Price history's "used by sales" check always sees every item.
 - A deleted sale's items cannot change.
 - **Rights dialog**: Add, Edit and Delete Sale Detail do nothing without View Sale Details, and the dialog warns when they are given without it, as it does for the job history rights.
+- The sale page's Add Item button sits beside the Items heading (since S4-DEV-03, when Payments got their own button).
+
+### Payments (S4-DEV-03)
+
+- **Payments are on the sale page**, under the items. Anyone who can open the sale sees them, with the receipt number, date and amount, and under them what has been paid and what is left. The header shows **Paid** and **Balance** with the payment status: Unpaid, Partial, Paid, or No items. All of it comes from the DB Admin's `sales_balances` view (S4-DBA-02), so nothing is added up in Python and a deleted payment stops counting at once. An overpaid sale (TR000093 in the sample data) says by how much.
+- **Rights.** The rights catalogue (guide 3.8) has no payment rights, so **Record Payment** takes **Edit Sale** (`sales.edit`) and **Delete Payment** takes **Delete Sale** (`sales.delete`). Restore takes Admin or Superadmin and Delete Sale, as everywhere. The Rights dialog says so beside those two rights. The table is `RIGHTS` in `app/payments.py`: if the team adds payment rights to the catalogue later, only that table changes.
+- **Record Payment** opens a dialog with the date (today) and the amount (the whole balance) filled in, and shows what will be left. Change the amount for a part payment.
+  - **The receipt number is given automatically**: `OR` and six digits, one more than the highest used so far, deleted payments included, so a number is never given twice. The sample data ends at OR000165, so the first new one is OR000166. Saves at the same moment take turns (a lock), as with sale numbers.
+  - **Date**: on or after the sale's date, and not in the future.
+  - **Amount**: more than 0, at most 2 decimals, at most 99,999,999.99 for one payment (the column's limit), and never more than the balance. A sale is never overpaid through the app.
+  - A sale without items, a paid sale and a deleted sale take no payment, and their pages show no Record Payment button.
+- **A payment is never edited.** A wrong one is deleted and recorded again. **Delete** takes it out of the balance at once. **Restore** is checked like a new payment, so it is refused if the sale is paid without it, or its amount is now more than the balance.
+- **Items and payments stay in step.** Adding items raises the balance (the DBA's TC-06). A smaller quantity or a deleted item that would take the total below what has been paid is refused ("Payments of 600.00 are recorded for this sale, more than its total would become (485.00)."): delete a payment first. Adding an item is never refused for this.
+- **Locks.** A payment locks the sale while it checks the balance and saves, and so does every item change. Without that, a payment could pass the check with a balance that an item change was lowering at the same moment, and overpay the sale.
+- **Sample data, left as it is:** TR000093 is overpaid by 1,000.00, and three payments (OR000001, OR000044, OR000051) are dated before their sales. The rules apply to new payments only.
 
 ## Email
 
@@ -590,6 +605,9 @@ The sales endpoints need a session and the right named in each row, like the oth
 | `PATCH /api/sales/<transno>/items/<prodcode>` | `quantity` (Edit Sale Detail) | 200 with `item` | 400 with `errors`, 404, 409 sale deleted |
 | `DELETE /api/sales/<transno>/items/<prodcode>` | none (Delete Sale Detail) | 200 | 404, 409 already deleted, 409 sale deleted (with `detail`) |
 | `POST /api/sales/<transno>/items/<prodcode>/restore` | none (Admin or Superadmin, and Delete Sale Detail) | 200 | 404, 409 already active, or refused with `detail` (product deleted, no price on the sale's date any more, more than 9,999,999,999.99, sale deleted) |
+| `POST /api/sales/<transno>/payments` | `paydate`, `amount` (Edit Sale) | 201 with `payment` (`orno`, the number it was given) and `balance`, what is left | 400 with `errors` per field (a date before the sale or in the future, an amount over the balance), 404 sale not found, 409 no items, fully paid, sale deleted, or OR999999 taken |
+| `DELETE /api/sales/<transno>/payments/<orno>` | none (Delete Sale) | 200 | 404 (also for a payment of another sale), 409 already deleted, 409 sale deleted (with `detail`) |
+| `POST /api/sales/<transno>/payments/<orno>/restore` | none (Admin or Superadmin, and Delete Sale) | 200 | 404, 409 already active, or refused with `detail` (the sale is paid without it, or the balance is now less than it) |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
@@ -615,6 +633,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/employees.py`, `app/jobhistory.py`, `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | employees, job history, departments and jobs: the Human Resources screens |
 | `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
 | `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
+| `app/payments.py`, `app/static/js/sale.js` | payments on the sale page; `sale.js` also shows the note a save leaves on that page |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -662,6 +681,7 @@ Each screen has one table that says which right each action needs, and both the 
 | Job history (opening it: `hr.jhView`) | `RIGHTS` in `app/jobhistory.py` | `hr.jhAdd` | `hr.jhEdit` | `hr.jhDelete` |
 | Sales | `RIGHTS` in `app/sales.py` | `sales.add` | not built yet | not built yet |
 | Sale items (seeing them: `sales.detailView`) | `RIGHTS` in `app/saleitems.py` | `sales.detailAdd` | `sales.detailEdit` | `sales.detailDelete` |
+| Payments | `RIGHTS` in `app/payments.py` | `sales.edit` (Record Payment) | none: a payment is deleted and recorded again | `sales.delete` |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (a screen still being built) is simply off.
