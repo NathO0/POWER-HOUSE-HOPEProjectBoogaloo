@@ -125,12 +125,16 @@ def action_flags(granted, rights, see_deleted):
     table its routes pass to @right_required, so a button and the server check can
     never ask for different rights. granted is the set of codes the person holds.
     Restore takes the Delete right and a role that can see deleted records.
+    An action missing from the table (a screen still being built) is off.
     """
+    def holds(action):
+        return action in rights and rights[action] in granted
+
     return {
-        "can_add": rights["add"] in granted,
-        "can_edit": rights["edit"] in granted,
-        "can_delete": rights["delete"] in granted,
-        "can_restore": see_deleted and rights["delete"] in granted,
+        "can_add": holds("add"),
+        "can_edit": holds("edit"),
+        "can_delete": holds("delete"),
+        "can_restore": see_deleted and holds("delete"),
     }
 
 

@@ -27,15 +27,16 @@ MODULE_PATHS = {
     "/hr": "hr",
     "/api/departments": "hr",
     "/api/jobs": "hr",
+    "/api/employees": "hr",
 }
 
 
 def screen_rights():
     """Every right that a built screen's RIGHTS table names. Each must be checked by
     some route. Add a screen's module here when it is built."""
-    from app import customers, departments, jobs, prices, products
+    from app import customers, departments, employees, jobs, prices, products
 
-    tables = [customers.RIGHTS, products.RIGHTS, prices.RIGHTS, departments.RIGHTS, jobs.RIGHTS]
+    tables = [customers.RIGHTS, products.RIGHTS, prices.RIGHTS, departments.RIGHTS, jobs.RIGHTS, employees.RIGHTS]
     return {code for table in tables for code in table.values()}
 
 
