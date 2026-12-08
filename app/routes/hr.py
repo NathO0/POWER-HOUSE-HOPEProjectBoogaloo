@@ -1,10 +1,10 @@
-"""Human Resources screens (Sprint 3): departments (S3-DEV-01) and jobs (S3-DEV-02).
-Employees join HR_SCREENS when they are built."""
+"""Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02) and
+the employee list (S3-DEV-03)."""
 import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 from app.audit import audit_name
-from app import jobs
+from app import employees, jobs
 from app.departments import (
     DEFAULT_SORT,
     DELETE_RIGHT_NAME,
@@ -34,7 +34,9 @@ from app.security import current_user, login_required
 hr_bp = Blueprint("hr", __name__)
 
 # The HR sub-menu: (endpoint, label). Add each HR screen here when it is built.
+# Employees come first: the HR tile opens that list (MODULE_SCREENS in app/navigation.py).
 HR_SCREENS = [
+    ("hr.employee_list", "Employees"),
     ("hr.department_list", "Departments"),
     ("hr.job_list", "Jobs"),
 ]
@@ -356,3 +358,93 @@ def api_delete_job(jobcode):
 @right_required(jobs.RIGHTS["delete"])
 def api_restore_job(jobcode):
     return change_job_deleted(jobcode, False)
+
+
+
+# ---- Employees (S3-DEV-03): the list with search and filters --------------------------
+# Add, Edit, Delete and Restore come with S3-DEV-04 and S3-DEV-05, and salary with S3-DEV-08.
+
+@hr_bp.get("/hr/employees")
+@login_required
+@checks_module_inside("hr")
+def employee_list():
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "hr"), None)
+    if module is None or not module["accessible"]:
+        abort(403)
+    status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
+
+    q = request.args.get("q", "").strip()[:employees.MAX_SEARCH]
+    sort = request.args.get("sort", employees.DEFAULT_SORT)
+    if sort not in employees.SORT_COLUMNS:
+        sort = employees.DEFAULT_SORT
+    descending = request.args.get("dir") == "desc"
+    page = request.args.get("page", 1, type=int)
+
+    # Filters: only values the lists offer are used; anything else is ignored
+    try:
+        departments, jobs_offered = employees.filter_choices()
+    except psycopg2.Error:
+        current_app.logger.exception("Loading the employee filters failed")
+        abort(500)
+    dept = request.args.get("dept", "").strip().upper()
+    if dept not in {d["code"] for d in departments}:
+        dept = ""
+    job = request.args.get("job", "").strip()
+    if job != employees.NO_JOB:
+        job = job.upper()
+        if job not in {j["code"] for j in jobs_offered}:
+            job = ""
+    employment = request.args.get("employment", "")
+    if employment not in employees.EMPLOYMENT:
+        employment = ""
+
+    data = employees.employee_page(q, dept, job, employment, sort, descending, page, status=status, with_status=see_deleted)
+
+    def link(**changes):
+        args = {
+            "q": q or None,
+            "dept": dept or None,
+            "job": job or None,
+            "employment": employment or None,
+            "status": data["status"] if data["status"] != default_status else None,
+            "sort": sort if sort != employees.DEFAULT_SORT else None,
+            "dir": "desc" if descending else None,
+            "page": None,
+        }
+        args.update(changes)
+        return url_for("hr.employee_list", **args)
+
+    def page_link(number):
+        return link(page=number if number > 1 else None)
+
+    def sort_link(key):
+        return link(sort=key if key != employees.DEFAULT_SORT else None, dir="desc" if sort == key and not descending else None, page=None)
+
+    def status_link(key):
+        return link(status=key if key != default_status else None, page=None)
+
+    return render_template(
+        "employees.html",
+        nav=build_nav(user, modules),
+        hr_screens=HR_SCREENS,
+        data=data,
+        q=q,
+        dept=dept,
+        job=job,
+        employment=employment,
+        filtered=bool(q or dept or job or employment),
+        departments=departments,
+        jobs=jobs_offered,
+        no_job=employees.NO_JOB,
+        employment_labels=employees.EMPLOYMENT_LABELS,
+        sort=sort,
+        descending=descending,
+        default_status=default_status,
+        page_link=page_link,
+        sort_link=sort_link,
+        status_link=status_link,
+        clear_link=link(q=None, dept=None, job=None, employment=None, page=None),
+        see_deleted=see_deleted,
+    )
