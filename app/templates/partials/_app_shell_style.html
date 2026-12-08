@@ -31,6 +31,10 @@
   /* A list with several filters: the search box on its own row, then the filters share the next one */
   .list-toolbar .toolbar-break { flex-basis: 100%; height: 0; }
   .list-toolbar .filter-select { flex: 1 1 12.5rem; max-width: 16rem; }  /* wide enough for its longest label */
+  /* A labelled filter box, such as a date range (Sales) */
+  .list-toolbar .filter-field { display: flex; flex: 1 1 12.5rem; max-width: 16rem; align-items: center; gap: 0.5rem; }
+  .list-toolbar .filter-field span { min-width: 2.6rem; font-size: 0.9rem; color: var(--muted, #55625d); }  /* From and To line up */
+  .list-toolbar .filter-field input { flex: 1; min-width: 0; padding: 0.55rem 0.7rem; font: inherit; }
   .list-summary { margin: 0.5rem 0; opacity: 0.8; }
   .data-table-wrap { overflow-x: auto; }
   .data-table { width: 100%; border-collapse: collapse; }
@@ -97,6 +101,7 @@
     .data-table th, .data-table td { padding-left: 0.4rem; padding-right: 0.4rem; }
     .data-table th { white-space: normal; }
     .list-toolbar .filter-select { flex-basis: 100%; max-width: none; }  /* phones: one filter per row, full width */
+    .list-toolbar .filter-field { flex-basis: 100%; max-width: none; }
     .data-table .phone-hide { display: none; }
     .data-table .phone-only { display: block; }
     .data-table .date-cell .sub-line { white-space: normal; }

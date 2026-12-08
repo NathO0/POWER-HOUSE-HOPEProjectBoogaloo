@@ -10,6 +10,7 @@ MODULE_SCREENS = {
     "customer": "customers.customer_list",
     "product": "products.product_list",
     "hr": "hr.employee_list",  # the first HR screen; the HR sub-menu leads to the others
+    "sales": "sales.sale_list",
 }
 
 

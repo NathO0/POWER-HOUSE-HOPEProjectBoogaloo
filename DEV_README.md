@@ -229,6 +229,7 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `parse_date()` and `today()` in `app/listing.py` | A typed YYYY-MM-DD date checked to be real and between 1900 and 2100, and today's date in the Philippines from the database |
 | `label-row`, `link-button` and `field-help` in `_app_shell_style.html` | A label with a small action beside it (such as Clear), and a help line under a box |
 | `field-pair`, `phone-hide`, `phone-only` and `date-text` in `_app_shell_style.html` | Two short boxes side by side in a dialog (stacked on narrow screens); a column hidden on phones, and a line shown only on phones (the employee number moves under the name); a date that never breaks at its hyphens |
+| `filter-field` in `_app_shell_style.html` | A labelled box in the toolbar, such as the From and To dates on Sales |
 | `toolbar-break`, `filter-select` and `sub-line` in `_app_shell_style.html` | A list with several filters: put `<span class="toolbar-break"></span>` after the search box and give each filter `class="filter-select"`, so the filters share the next row (one per row on phones). `sub-line` is a second, quieter line in a cell, such as the department under a job. |
 
 Every dialog opened through `forms.js` puts the keyboard focus inside it: on the first box for Add and Edit, and on Cancel for Delete, so pressing Enter by accident never deletes anything.
@@ -359,6 +360,22 @@ The employee row is locked while a record is saved, so a job change and an edit 
 - **Delete Job** (`hr.jobDelete`) asks for confirmation. **The database refuses while active job history uses the job**, and the dialog shows its reason, for example "13 active job history row(s) still use this job." for `SA1`. The unused jobs `DJ04` (its title is exactly 20 characters) and `HRS` can be deleted, and `DJ03` Legacy Role is the deleted one for testing Restore.
 - **Restore** needs Admin or Superadmin and the Delete Job right.
 - Starting counts: 18 active, 1 inactive, 19 in all (`SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md`).
+
+## Sales
+
+The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as for the other modules.
+
+### Sales list and New Sale (S4-DEV-01)
+
+- **The list** shows each sale's transaction number, date, customer, salesperson, number of items and total, newest first. Users read the DB Admin's `sales_totals` view (S4-DBA-01), so every total uses each product's price on the sale's date, the same as every report will. The summary line also gives the total of everything that matches, for example "Showing 1–25 of 124 sales · 688,935.47 in all".
+- **Search** matches the transaction number, the customer's number or name, or the salesperson's number or name. **From** and **To** narrow it to a period (both days included; a reversed range is read the right way round). **Sort** by transaction, date, customer, salesperson or total.
+- **Admins and Superadmins** get the Active / Inactive / All tabs. A deleted sale shows without a total, because its lines no longer count.
+- On phones the date sits under the transaction number, the salesperson under the customer ("by Don King") and the item count under the total, so the total always shows.
+- **New Sale** (`sales.add`) creates the sale's header: the sale date (today or earlier, never in the future), the customer and the salesperson. Its items are added after saving (S4-DEV-02).
+  - **The transaction number is given automatically**: `TR` and six digits, one more than the highest number used so far, deleted sales included, so a number is never given twice. The dialog shows the next number, and the server fixes it when the sale is saved. Saves at the same moment take turns (a lock), so two never get the same number. Numbers in any other form (a test row such as `TEST9999`) are not counted.
+  - **Customer**: active customers only. **Salesperson**: only employees who work here on the sale date, hired on or before it and not yet left. The list changes with the date, and the server checks again. This is the other half of the S3-DEV-05 rule: a separation date can never fall before that person's last sale.
+  - The customer and the salesperson are locked while the sale is saved, so neither can be deleted, and the salesperson's separation date cannot move, at the same moment.
+- **Not in any Sprint 4 task yet: Edit Sale and Delete Sale** (`sales.edit`, `sales.delete`). Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over).
 
 ## Email
 
@@ -548,6 +565,12 @@ The Human Resources endpoints work the same way. Loading one record needs any HR
 | `DELETE /api/job-history/<empno>/<jobcode>/<effdate>` | none (Delete Job History) | 200 | 404, 409 already deleted |
 | `POST /api/job-history/<empno>/<jobcode>/<effdate>/restore` | none (Admin or Superadmin, and Delete Job History) | 200 | 404, 409 already active, or refused with `detail` (date taken, employee, job or department deleted, outside the hire and separation dates) |
 
+The sales endpoints need a session and the right named in each row, like the others.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `POST /api/sales` | `salesdate`, `custno`, `empno` (Add Sale) | 201 with `sale` (`transno`, the number it was given) | 400 with `errors` per field (a future date, a customer or employee not active, a salesperson not employed on the date), 409 when TR999999 is taken |
+
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
 Wrong email, wrong password and an account with no password yet all give the same 401 message on purpose. A blocked or pending account is only named as such after the correct password is entered.
@@ -570,6 +593,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/products.py`, `app/routes/products.py` | the product list, product page, form, delete and restore |
 | `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
 | `app/employees.py`, `app/jobhistory.py`, `app/departments.py`, `app/jobs.py`, `app/routes/hr.py` | employees, job history, departments and jobs: the Human Resources screens |
+| `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -615,6 +639,7 @@ Each screen has one table that says which right each action needs, and both the 
 | Jobs | `RIGHTS` in `app/jobs.py` | `hr.jobAdd` | `hr.jobEdit` | `hr.jobDelete` |
 | Employees | `RIGHTS` in `app/employees.py` | `hr.empAdd` | `hr.empEdit` | `hr.empDelete` |
 | Job history (opening it: `hr.jhView`) | `RIGHTS` in `app/jobhistory.py` | `hr.jhAdd` | `hr.jhEdit` | `hr.jhDelete` |
+| Sales | `RIGHTS` in `app/sales.py` | `sales.add` | not built yet | not built yet |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records. An action not in the table yet (a screen still being built) is simply off.
@@ -646,7 +671,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the rest of Sales (line items, payments, balances) and Reports (a placeholder under `/modules/reports`; Sprint 4 builds them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

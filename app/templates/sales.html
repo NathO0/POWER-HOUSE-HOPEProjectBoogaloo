@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Sales | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'sales' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <div class="list-head">
+        <h1>Sales</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="newSaleButton">New Sale</button>{% endif %}
+      </div>
+      <p class="lead">Search by transaction number, customer or salesperson, and narrow the list to a period. Totals use each product's price on the sale's date.{% if see_deleted %} Deleted sales are on the Inactive tab.{% endif %}</p>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      <form class="list-toolbar" method="get" action="{{ url_for('sales.sale_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Number, customer or salesperson" aria-label="Search sales by transaction number, customer or salesperson" maxlength="100">
+        <span class="toolbar-break"></span>
+        <label class="filter-field"><span>From</span><input type="date" name="from" value="{{ date_from.isoformat() if date_from else '' }}" min="1900-01-01" max="2100-12-31"></label>
+        <label class="filter-field"><span>To</span><input type="date" name="to" value="{{ date_to.isoformat() if date_to else '' }}" min="1900-01-01" max="2100-12-31"></label>
+        {% if sort != 'salesdate' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if filtered %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      {% if see_deleted %}{% set tabs_label = 'Sale status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if filtered %}No sales match your search.{% elif data.status == 'inactive' %}There are no deleted sales.{% else %}There are no sales yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} sale{{ 's' if data.total != 1 }}{% if data.status != 'inactive' %} · <span data-amount>{{ amount_text(data.amount) }}</span> in all{% endif %}
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
+              {% macro aria_sort(key) %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
+              <th scope="col"{{ aria_sort('transno') }}>{{ sort_header('transno', 'Transaction') }}</th>
+              {# On phones the date moves under the transaction number, the salesperson under the customer,
+                 and the item count under the total, so the total always shows #}
+              <th scope="col" class="phone-hide"{{ aria_sort('salesdate') }}>{{ sort_header('salesdate', 'Date') }}</th>
+              <th scope="col"{{ aria_sort('customer') }}>{{ sort_header('customer', 'Customer') }}</th>
+              <th scope="col" class="phone-hide"{{ aria_sort('salesperson') }}>{{ sort_header('salesperson', 'Salesperson') }}</th>
+              <th scope="col" class="num phone-hide">Items</th>
+              <th scope="col" class="num"{{ aria_sort('total') }}>{{ sort_header('total', 'Total') }}</th>
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in data.rows %}
+            <tr data-transno="{{ s.transno }}" data-total="{{ s.total_amount if s.total_amount is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if s.is_deleted else 'no' }}"{% endif %}{% if s.is_deleted %} class="row-inactive"{% endif %}>
+              <td>{{ s.transno }}<span class="sub-line phone-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span></td>
+              <td class="date-cell phone-hide">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</td>
+              <td class="text-col">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line phone-only">by {{ s.salesperson or '—' }}</span></td>
+              <td class="text-col phone-hide">{{ s.salesperson or '—' }}<span class="sub-line">{{ s.empno or '' }}</span></td>
+              <td class="num phone-hide">{{ s.line_count if s.line_count is not none else '—' }}</td>
+              <td class="num">{{ amount_text(s.total_amount) }}{% if s.line_count is not none %}<span class="sub-line phone-only">{{ s.line_count }} item{{ 's' if s.line_count != 1 }}</span>{% endif %}</td>
+              {% if see_deleted %}{% with row = s %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "partials/_pager.html" %}
+      {% endif %}
+    </main>
+  </div>
+</div>
+
+{% if can_add %}
+<div class="overlay" id="newSaleModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newSaleTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="newSaleTitle">New Sale</h2>
+    <p class="sub">This creates the sale's header. Its items are added after saving.</p>
+    <form>
+      <div class="field">
+        <label for="saleNumber">Transaction number</label>
+        <input type="text" id="saleNumber" value="{{ form.next_number or '—' }}" disabled aria-describedby="saleNumberHelp">
+        <p class="field-help" id="saleNumberHelp">Given automatically when you save. If someone else saves first, you get the next one.</p>
+      </div>
+      <div class="field">
+        <label for="saleDate">Sale date</label>
+        <input type="date" id="saleDate" name="salesdate" min="1900-01-01" max="{{ form.today }}" data-today="{{ form.today }}" required>
+        <p class="field-error" data-error-for="salesdate" hidden></p>
+      </div>
+      <div class="field">
+        <label for="saleCustomer">Customer</label>
+        <select id="saleCustomer" name="custno" required>
+          <option value="">Choose the customer</option>
+          {% for c in form.customers %}<option value="{{ c.code }}">{{ c.name }} ({{ c.code }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="custno" hidden></p>
+      </div>
+      <div class="field">
+        <label for="saleSalesperson">Salesperson</label>
+        <select id="saleSalesperson" name="empno" required aria-describedby="salespersonHelp">
+          <option value="">Choose the salesperson</option>
+          {% for p in form.people %}<option value="{{ p.code }}" data-hired="{{ p.hired }}" data-left="{{ p.left }}">{{ p.name }} ({{ p.code }}){% if p.job %} · {{ p.job }}{% endif %}</option>{% endfor %}
+        </select>
+        <p class="field-help" id="salespersonHelp">Only employees who work here on the sale date are listed.</p>
+        <p class="field-error" data-error-for="empno" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Create Sale</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/sales.js') }}"></script>
+{% endif %}
+{% endblock %}
