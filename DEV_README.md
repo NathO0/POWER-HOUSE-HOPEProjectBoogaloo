@@ -413,7 +413,7 @@ The Reports tile and sidebar entry open `/reports`. Any one Reports right opens 
 
 ### Reports part 1 (S4-DEV-04)
 
-- **The Reports page** lists the reports the person may run, one card each, in the catalogue's order. A sub-menu on every report leads to the others. Someone whose rights cover only reports that are not built yet (the Top reports) is told they come with part 2.
+- **The Reports page** lists the reports the person may run, one card each, in the catalogue's order. A sub-menu on every report leads to the others. (While the Top reports were not built, someone whose rights covered only those was told they would come with part 2; the page still does that for any report added to `CATALOGUE` without a page.)
 - **One right per report**, checked on the server: a report opened without its right answers 403, whatever the menu shows (the DBA's TC-01). The table is `CATALOGUE` and `RIGHTS` in `app/reports.py`.
 
 | Report | Address | Right | Database view (S4-DBA-03) |
@@ -422,6 +422,9 @@ The Reports tile and sidebar entry open `/reports`. Any one Reports right opens 
 | Active Employees | `/reports/active-employees` | `reports.activeEmployees` | `rpt_active_employees` |
 | All Employees | `/reports/all-employees` | `reports.allEmployees` | `rpt_all_employees` |
 | Employee Job History | `/reports/employee-job-history` | `reports.empJobHistory` (salaries: also `hr.jhView`) | `rpt_employee_job_history` |
+| Top Customers (S4-DEV-05) | `/reports/top-customers` | `reports.topCustomers` | `rpt_top_customers(from, to, top N)` |
+| Top Products (S4-DEV-05) | `/reports/top-products` | `reports.topProducts` | `rpt_top_products(from, to, top N)` |
+| Top Sales (S4-DEV-05) | `/reports/top-sales` | `reports.topSales` | `rpt_top_sales(from, to, top N)` |
 
 - **The data is the view's, in the view's order.** Nothing is filtered, totalled or sorted in Python, so the screen and the printout always match the database. Every report is today's data, and the page says when it was run and by whom.
   - **Product Master List**: code, description, unit and today's price (`price_as_of`). A product with no price yet shows a dash (DM0006 in the demo data). Deleted products are left out.
@@ -431,6 +434,15 @@ The Reports tile and sidebar entry open `/reports`. Any one Reports right opens 
 - **Salaries need View Job History too.** View Job History stays the only right that shows salaries (S3-DEV-08): without it the Salary column is left out of the page and the printout, and the page says why. The route is marked `@shows_salary_when_allowed`, so `flask rights` lists it among the pages that add salaries only for `hr.jhView`, and like every signed-in page it is never kept in the browser's cache. The Rights dialog says so beside Employee Job History.
 - **Print / Save as PDF** opens the browser's print dialog, where "Save as PDF" is one of the printers. The print layout (`templates/partials/_report_style.html`) leaves out the menus, filters and buttons; keeps "Hope, Inc.", the title, what the report holds, the run line and the filters; shows every column (phones and tablets hide some on screen); repeats the table's header on every page; keeps each employee's job records together; and numbers the pages ("Page 1 of 3", in Chrome and Edge).
 - **On phones and tablets** the tables fit the screen: tablets leave out gender and birth date, and phones move the employee number and dates under the name, the department under the job, and the unit under the price.
+
+### Reports part 2: the Top reports (S4-DEV-05)
+
+- **Top Customers**, **Top Products** and **Top Sales** rank customers by the total of their sales, products by what their sale lines earned, and sales by their total, for a period. Each has its own right, checked on the server, and prints or saves as a PDF like part 1. With all seven reports built, `flask rights` now says every right in the catalogue is used by a screen.
+- **Choosing the period and Top N.** **From** and **To** (both days included) can each be left empty to leave that end open, so the default is all dates. A reversed range is read the right way round, and a date that is not real is left open with a note. **Top N** is 1 to 100, 10 by default (the DB Admin's default); anything else shows the nearest allowed number and says so. The period and Top N are printed under the title.
+- **Every number is the DB Admin's.** The rows are the `rpt_top_*` function's, in its rank order (the DBA's TC-05). The summary line ("Top 10 of 81 customers with sales · 361,528.23 of 688,935.47 (52.5%)") comes from the same function asked for every row, in SQL, so it leaves out exactly what the ranking leaves out: deleted sales, lines, customers and products, and anything worth 0.00 in the period (TC-06, TC-07). Amounts use each sale's own date's prices.
+- **The columns.** Top Customers: customer, pay term, number of sales, total, paid and balance. Top Products: product, unit, number of sales, quantity and revenue. Top Sales: transaction, date, customer and salesperson, items, total, balance and payment status (Unpaid, Partial or Paid). A bar under each amount shows its size next to the first one's, on screen and on paper. In Top Sales each transaction number opens its sale for people who may open Sales.
+- **Very large totals.** The DB Admin's functions hold totals as `numeric(12,2)`, so a customer or product whose sales in the period add up to more than 9,999,999,999.99 makes the database refuse the report. The page then says so and asks for a shorter period instead of failing. Top Sales is not affected, since no one sale can be that large (S4-DEV-02).
+- **On phones** the number of sales moves under the customer, the quantity under the revenue, and the date and customer under the transaction number; tablets leave out pay term, unit, paid, items and balance. Paper shows every column.
 
 ## Email
 
@@ -491,7 +503,7 @@ The app sends email for password resets, for new users added in User Management,
 **Main page and modules** (use a private window for the test user, so you stay signed in as the superadmin in the other one)
 
 1. Sign in as a superadmin. `/home` shows five module tiles ("All N actions") and a User Management tile, and the sidebar lists the same modules.
-2. Open Reports. The page lists the four part-1 reports, and says the three Top reports come with part 2.
+2. Open Reports. The page lists all seven reports.
 3. In the Rights dialog, give a `test_` user two rights: Add Customer and Add Sale. Sign in as that user. `/home` shows only Customer Management and Sales, each "1 of N actions", and the sidebar has no User Management.
 4. In the address bar, type `/modules/hr`. You get the "You do not have access to this page" screen.
 5. Open `/modules/sales`. It sends you to `/sales`, with New Sale. Open a sale: it has no Add Item, Record Payment or Delete buttons.
@@ -659,7 +671,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
 | `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
 | `app/payments.py`, `app/static/js/sale.js` | payments on the sale page; `sale.js` also shows the note a save leaves on that page |
-| `app/reports.py`, `app/routes/reports.py`, `app/templates/reports.html`, `report_*.html`, `partials/_report_*.html`, `app/static/js/reports.js` | the Reports page and the part-1 reports, with their print layout |
+| `app/reports.py`, `app/routes/reports.py`, `app/templates/reports.html`, `report_*.html`, `partials/_report_*.html`, `app/static/js/reports.js` | the Reports page and all seven reports (the Top reports share `report_top.html`), with their print layout |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -741,7 +753,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the balance views (S4-DEV-06), Reports part 2 (Top Customers, Top Products, Top Sales: S4-DEV-05), the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the balance views (S4-DEV-06), the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

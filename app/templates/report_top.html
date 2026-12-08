@@ -1,0 +1,94 @@
+{# Top Customers, Top Products and Top Sales (S4-DEV-05): one page, three sets of columns (kind).
+   Every number comes from the DB Admin's rpt_top_* functions; the summary's count, totals and
+   share come from the same functions (top_report() in app/reports.py). #}
+{% extends "report_base.html" %}
+{% block report_body %}
+{% set noun = {'customers': ('customer with sales', 'customers with sales'), 'products': ('product sold', 'products sold'), 'sales': ('sale', 'sales')}[kind] %}
+{% set money = '{:,.2f}' %}
+{% set summary %}{% if not totals %}No totals for this period{% elif totals.everyone == 0 %}Nothing sold in this period{% elif totals.everyone <= top_n %}All {{ totals.everyone }} {{ noun[0] if totals.everyone == 1 else noun[1] }} · {{ money.format(totals.period_total) }} in all{% else %}Top {{ top_n }} of {{ totals.everyone }} {{ noun[1] }} · {{ money.format(totals.shown_total) }} of {{ money.format(totals.period_total) }} ({{ totals.share }}%){% endif %}{% endset %}
+{% include "partials/_report_head.html" %}
+<p class="report-filters-line" data-period>{% if date_from and date_to %}{{ date_from.isoformat() }} to {{ date_to.isoformat() }}{% elif date_from %}From {{ date_from.isoformat() }}{% elif date_to %}Up to {{ date_to.isoformat() }}{% else %}All dates{% endif %} · Top {{ top_n }}</p>
+<p class="lead">{% if kind == 'customers' %}Customers ranked by the total of their sales in the period, with what they paid and still owe on those sales.{% elif kind == 'products' %}Products ranked by what their sale lines earned in the period, at the price on each sale's date.{% else %}Sales ranked by their total, with their payment status today.{% endif %} Deleted sales and items do not count, and the period includes both of its days.</p>
+{% for p in problems %}<p class="note" role="status" data-problem>{{ p }}</p>{% endfor %}
+
+<form class="list-toolbar no-print" method="get" action="{{ url_for(request.endpoint) }}" aria-label="Choose the period and Top N">
+  <label class="filter-field"><span>From</span><input type="date" name="from" value="{{ date_from.isoformat() if date_from else '' }}" min="1900-01-01" max="2100-12-31"></label>
+  <label class="filter-field"><span>To</span><input type="date" name="to" value="{{ date_to.isoformat() if date_to else '' }}" min="1900-01-01" max="2100-12-31"></label>
+  <label class="filter-field top-n-field"><span>Top</span><input type="number" name="top" value="{{ top_n }}" min="1" max="{{ top_n_max }}" step="1" inputmode="numeric" aria-describedby="topHelp"></label>
+  <button type="submit" class="btn btn-outline">Show</button>
+  {% if date_from or date_to or top_n != 10 %}<a class="link-button" href="{{ url_for(request.endpoint) }}">All dates, top 10</a>{% endif %}
+  <p class="field-help top-help" id="topHelp">Leave a date empty to leave that end open. Top N is 1 to {{ top_n_max }}.</p>
+</form>
+
+{% if rows %}
+<div class="data-table-wrap">
+  <table class="data-table top-table">
+    <thead>
+      <tr>
+        <th scope="col" class="num rank-col">#</th>
+        {% if kind == 'customers' %}
+        <th scope="col">Customer</th>
+        <th scope="col" class="tablet-hide">Pay term</th>
+        <th scope="col" class="num phone-hide">Sales</th>
+        <th scope="col" class="num">Total sales</th>
+        <th scope="col" class="num tablet-hide">Paid</th>
+        <th scope="col" class="num phone-hide">Balance</th>
+        {% elif kind == 'products' %}
+        <th scope="col">Product</th>
+        <th scope="col" class="tablet-hide">Unit</th>
+        <th scope="col" class="num phone-hide">Sales</th>
+        <th scope="col" class="num phone-hide">Quantity</th>
+        <th scope="col" class="num">Revenue</th>
+        {% else %}
+        {# On phones the date and customer move under the transaction number #}
+        <th scope="col">Transaction</th>
+        <th scope="col" class="phone-hide">Date</th>
+        <th scope="col" class="phone-hide">Customer</th>
+        <th scope="col" class="num tablet-hide">Items</th>
+        <th scope="col" class="num">Total</th>
+        <th scope="col" class="num tablet-hide">Balance</th>
+        <th scope="col" class="phone-hide">Payment</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      {% if kind == 'customers' %}
+      <tr data-rank="{{ r.rank_no }}" data-key="{{ r.custno }}" data-amount="{{ r.total_sales }}">
+        <td class="num rank-col">{{ r.rank_no }}</td>
+        <td class="text-col">{{ r.custname }}<span class="sub-line">{{ r.custno }}<span class="phone-inline"> · {{ r.transaction_count }} sale{{ 's' if r.transaction_count != 1 }}</span></span></td>
+        <td class="tablet-hide">{{ r.payterm or '' }}</td>
+        <td class="num phone-hide">{{ r.transaction_count }}</td>
+        <td class="num"><strong>{{ money.format(r.total_sales) }}</strong><span class="rank-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span></td>
+        <td class="num tablet-hide">{{ money.format(r.total_paid) }}</td>
+        <td class="num phone-hide">{{ money.format(r.total_balance) }}</td>
+      </tr>
+      {% elif kind == 'products' %}
+      <tr data-rank="{{ r.rank_no }}" data-key="{{ r.prodcode }}" data-amount="{{ r.total_revenue }}">
+        <td class="num rank-col">{{ r.rank_no }}</td>
+        <td class="text-col">{{ r.prodcode }}<span class="sub-line">{{ r.description or '' }}</span></td>
+        <td class="tablet-hide">{{ r.unit or '' }}</td>
+        <td class="num phone-hide">{{ r.order_count }}</td>
+        <td class="num phone-hide">{{ '{:,.2f}'.format(r.total_quantity).rstrip('0').rstrip('.') if r.total_quantity is not none else '' }}</td>
+        <td class="num"><strong>{{ money.format(r.total_revenue) }}</strong><span class="rank-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span><span class="sub-line phone-only">{{ '{:,.2f}'.format(r.total_quantity).rstrip('0').rstrip('.') }} {{ r.unit or '' }} in {{ r.order_count }} sale{{ 's' if r.order_count != 1 }}</span></td>
+      </tr>
+      {% else %}
+      <tr data-rank="{{ r.rank_no }}" data-key="{{ r.transno }}" data-amount="{{ r.total_amount }}" data-salesdate="{{ r.salesdate.isoformat() }}">
+        <td class="num rank-col">{{ r.rank_no }}</td>
+        <td>{% if can_open_sales %}<a href="{{ url_for('sales.sale_view', transno=r.transno) }}">{{ r.transno }}</a>{% else %}{{ r.transno }}{% endif %}<span class="sub-line phone-only"><span class="date-text">{{ r.salesdate.isoformat() }}</span> · {{ r.custname or r.custno }}</span></td>
+        <td class="date-cell phone-hide">{{ r.salesdate.isoformat() }}</td>
+        <td class="text-col phone-hide">{{ r.custname or r.custno }}<span class="sub-line">by {{ r.salesperson_name or r.empno }}</span></td>
+        <td class="num tablet-hide">{{ r.line_count }}</td>
+        <td class="num"><strong>{{ money.format(r.total_amount) }}</strong><span class="rank-bar" aria-hidden="true"><span style="width: {{ r.bar }}%"></span></span><span class="sub-line phone-only">{{ r.payment_status }}</span></td>
+        <td class="num tablet-hide">{{ money.format(r.balance) }}</td>
+        <td class="phone-hide">{% set chip = {'Paid': 'chip-on', 'Partial': 'chip-soon', 'Unpaid': 'chip-off'}[r.payment_status] | default('chip-past') %}<span class="chip {{ chip }}">{{ r.payment_status }}</span></td>
+      </tr>
+      {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif totals %}
+<p class="list-summary" data-empty>Nothing was sold in this period. Try a wider one.</p>
+{% endif %}
+{% endblock %}

@@ -1,16 +1,26 @@
-"""Reports module (Sprint 4): the Reports page and, in part 1 (S4-DEV-04), Product Master
-List, Active Employees, All Employees and Employee Job History.
+"""Reports module (Sprint 4): the Reports page, part 1 (S4-DEV-04: Product Master List,
+Active Employees, All Employees, Employee Job History) and part 2 (S4-DEV-05: Top
+Customers, Top Products, Top Sales, each for a period and a Top N).
 
 Every report checks its own right on the server (RIGHTS in app/reports.py). Each page
 can be printed or saved as a PDF from the browser's print dialog; the print layout is
 in templates/partials/_report_style.html.
 """
-from flask import Blueprint, abort, render_template, request, url_for
+from flask import Blueprint, abort, current_app, render_template, request, url_for
+from psycopg2 import errors
 
 from app import reports
 from app.employees import GENDERS
+from app.listing import parse_date
 from app.navigation import build_nav, module_access
-from app.permissions import SALARY_RIGHT, checks_module_inside, has_right, right_required, shows_salary_when_allowed
+from app.permissions import (
+    SALARY_RIGHT,
+    checks_module_inside,
+    has_module_access,
+    has_right,
+    right_required,
+    shows_salary_when_allowed,
+)
 from app.security import current_user, login_required
 
 reports_bp = Blueprint("reports", __name__)
@@ -103,3 +113,66 @@ def employee_job_history():
         clear_url=url_for("reports.employee_job_history"),
         **context,
     )
+
+
+# ---- Top Customers, Top Products, Top Sales (S4-DEV-05) ----------------------------------------------
+
+TOO_LARGE = ("The amounts in this period add up to more than 9,999,999,999.99, more than the report can "
+             "add up. Choose a shorter period.")
+
+
+def top_page(kind, endpoint):
+    """The page of one Top report. ?from= and ?to= are the period (both days included; either
+    may be left blank, and a reversed range is read the right way round), and ?top= is Top N."""
+    date_from = parse_date(request.args.get("from", ""))
+    date_to = parse_date(request.args.get("to", ""))
+    problems = []
+    for name, value, parsed in (("From", request.args.get("from", ""), date_from), ("To", request.args.get("to", ""), date_to)):
+        if value.strip() and parsed is None:
+            problems.append(f"{name} is not a real date, so it is left open.")
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from  # a reversed range still means the same days
+    top_n, problem = reports.clean_top_n(request.args.get("top"))
+    if problem:
+        problems.append(problem)
+
+    try:
+        rows, totals = reports.top_report(kind, date_from, date_to, top_n)
+    except errors.NumericValueOutOfRange:
+        # The DB Admin's functions hold totals as numeric(12,2); a period can add up to more
+        current_app.logger.warning("Top %s report: totals too large for %s to %s", kind, date_from, date_to)
+        rows, totals = [], None
+        problems.append(TOO_LARGE)
+
+    return render_template(
+        "report_top.html",
+        kind=kind,
+        rows=rows,
+        totals=totals,
+        date_from=date_from,
+        date_to=date_to,
+        top_n=top_n,
+        top_n_max=reports.TOP_N_MAX,
+        problems=problems,
+        # Top Sales links each sale to its page for people who may open Sales
+        can_open_sales=kind == "sales" and has_module_access("sales"),
+        **report_context(endpoint),
+    )
+
+
+@reports_bp.get("/reports/top-customers")
+@right_required(reports.RIGHTS["top_customers"])
+def top_customers():
+    return top_page("customers", "reports.top_customers")
+
+
+@reports_bp.get("/reports/top-products")
+@right_required(reports.RIGHTS["top_products"])
+def top_products():
+    return top_page("products", "reports.top_products")
+
+
+@reports_bp.get("/reports/top-sales")
+@right_required(reports.RIGHTS["top_sales"])
+def top_sales():
+    return top_page("sales", "reports.top_sales")

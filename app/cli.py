@@ -153,4 +153,7 @@ def register(app):
         click.echo(f"Salary: {len(salary)} route(s) show salaries, each behind {SALARY_RIGHT} (View Job History): "
                    + ", ".join(salary) + f". {len(inside)} page(s) add them only for {SALARY_RIGHT} in their own code: "
                    + ", ".join(inside) + ".")
-        click.echo(f"Not built yet ({len(not_built)} rights): " + ", ".join(not_built))
+        if not_built:
+            click.echo(f"Not built yet ({len(not_built)} rights): " + ", ".join(not_built))
+        else:
+            click.echo("Every right in the catalogue is used by a screen.")
