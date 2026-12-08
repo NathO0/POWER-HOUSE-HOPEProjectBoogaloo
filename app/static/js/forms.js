@@ -16,7 +16,7 @@ window.HopeForms = (function () {
   function openModal(modal, focusTarget) {
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
-    const first = focusTarget || modal.querySelector("input:not([disabled]), select");
+    const first = focusTarget || modal.querySelector("input:not([disabled]):not([type=hidden]), select");
     // The dialog fades in from visibility: hidden, and a hidden element ignores focus(),
     // so wait until the browser has drawn it as visible.
     if (first) requestAnimationFrame(() => requestAnimationFrame(() => first.focus()));
@@ -87,6 +87,8 @@ window.HopeForms = (function () {
 
   // Delete and Restore through one confirm dialog (partials/_confirm_dialog.html).
   // Buttons carry data-delete or data-restore with the record's key, and data-name.
+  // A key of two parts is written with a slash ("DM0007/2026-07-01"), which becomes
+  // two parts of the address. data-label, when present, is how the dialog names the record.
   // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote")
   function wireDeleteRestore({ modal, noun, api, noteKey }) {
     if (!modal) return;
@@ -99,9 +101,9 @@ window.HopeForms = (function () {
     const lower = noun.toLowerCase();
     let pending = null; // { deleting: true or false, key }
 
-    function askToConfirm(deleting, key, name) {
-      pending = { deleting, key };
-      const label = key + (name ? " (" + name + ")" : "");
+    function askToConfirm(deleting, key, name, givenLabel) {
+      const label = givenLabel || key + (name ? " (" + name + ")" : "");
+      pending = { deleting, key, noteName: givenLabel || key };
       if (deleting) {
         title.textContent = "Delete " + lower + "?";
         text.textContent =
@@ -123,21 +125,22 @@ window.HopeForms = (function () {
     }
 
     document.querySelectorAll("[data-delete]").forEach((button) => {
-      button.addEventListener("click", () => askToConfirm(true, button.dataset.delete, button.dataset.name));
+      button.addEventListener("click", () => askToConfirm(true, button.dataset.delete, button.dataset.name, button.dataset.label));
     });
     document.querySelectorAll("[data-restore]").forEach((button) => {
-      button.addEventListener("click", () => askToConfirm(false, button.dataset.restore, button.dataset.name));
+      button.addEventListener("click", () => askToConfirm(false, button.dataset.restore, button.dataset.name, button.dataset.label));
     });
 
     confirmButton.addEventListener("click", async () => {
       if (!pending) return;
-      const { deleting, key } = pending;
+      const { deleting, key, noteName } = pending;
       confirmButton.disabled = true;
       try {
-        const url = api + encodeURIComponent(key) + (deleting ? "" : "/restore");
+        const path = key.split("/").map(encodeURIComponent).join("/");
+        const url = api + path + (deleting ? "" : "/restore");
         const result = await callApi(url, deleting ? "DELETE" : "POST");
         if (result.ok) {
-          leaveNote(noteKey, noun + " " + key + (deleting ? " deleted." : " restored."));
+          leaveNote(noteKey, noun + " " + noteName + (deleting ? " deleted." : " restored."));
           window.location.reload();
           return;
         }
