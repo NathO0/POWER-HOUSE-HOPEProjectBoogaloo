@@ -23,6 +23,7 @@ SOFT_DELETE_TABLES = {
     "customer": "custno",
     "product": "prodcode",
     "department": "deptcode",
+    "job": "jobcode",
 }
 
 
