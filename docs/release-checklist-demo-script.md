@@ -33,16 +33,16 @@ Before the demo, confirm each feature below is merged. Skip any that is not.
 
 | # | Step | What to show | Presenter |
 |---|---|---|---|
-| 1 | Register | New user registers and starts as pending | [name] |
-| 2 | Approve | Superadmin approves the user and assigns rights | [name] |
-| 3 | Login | User logs in, and the main page shows modules by rights | [name] |
-| 4 | Customer | Search, create, edit, soft delete and restore | [name] |
-| 5 | Product and price | Add a product and a price with an effective date | [name] |
-| 6 | Human Resources | Employee list, job history and the profile timeline | [name] |
-| 7 | Sales | Create a sale with line items, with the price filled in by date | [name] |
-| 8 | Payment | Record a payment and show the balance | [name] |
-| 9 | Reports | Run the reports with a date range and Top N, then Print or Save as PDF | [name] |
-| 10 | Audit log | Superadmin views the audit log | [name] |
-| 11 | Process | Show the board, PRs, and the burndown | Scrum Master |
+| 1 | Register | New user registers and starts as pending | Reinz Dumalag |
+| 2 | Approve | Superadmin approves the user and assigns rights | Reinz Dumalag |
+| 3 | Login | User logs in, and the main page shows modules by rights | Reinz Dumalag |
+| 4 | Customer | Search, create, edit, soft delete and restore | Reinz Dumalag |
+| 5 | Product and price | Add a product and a price with an effective date | Reinz Dumalag |
+| 6 | Human Resources | Employee list, job history and the profile timeline | Reinz Dumalag |
+| 7 | Sales | Create a sale with line items, with the price filled in by date | Reinz Dumalag |
+| 8 | Payment | Record a payment and show the balance | Nathaniel Ong |
+| 9 | Reports | Run the reports with a date range and Top N, then Print or Save as PDF | Nathaniel Ong |
+| 10 | Audit log | Superadmin views the audit log | Nathaniel Ong |
+| 11 | Process | Show the board, PRs, and the burndown | Russ Brian Vestil |
 
 **Backup plan:** keep screenshots of each step in case the live demo fails.
