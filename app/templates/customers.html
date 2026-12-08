@@ -16,8 +16,12 @@
     {% include "partials/_sidebar.html" %}
 
     <main class="app-main">
-      <h1>Customers</h1>
+      <div class="list-head">
+        <h1>Customers</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addCustomerButton">Add Customer</button>{% endif %}
+      </div>
       <p class="lead">Search the customers and filter them by pay terms.</p>
+      <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('customers.customer_list') }}" role="search">
         <input type="search" name="q" value="{{ q }}" placeholder="Search by number, name or address" aria-label="Search customers" maxlength="100">
@@ -55,6 +59,7 @@
               </th>
               {% endif %}
               {% endfor %}
+              {% if can_edit %}<th scope="col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -64,6 +69,7 @@
               <td>{{ c.custname or '—' }}</td>
               <td>{{ c.address or '—' }}</td>
               <td>{{ c.payterm or '—' }}</td>
+              {% if can_edit %}<td class="row-actions"><button type="button" class="btn btn-outline" data-edit="{{ c.custno }}">Edit</button></td>{% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -81,4 +87,81 @@
     </main>
   </div>
 </div>
+
+{% if can_add %}
+<div class="overlay" id="addCustomerModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addCustomerTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addCustomerTitle">Add Customer</h2>
+    <p class="sub">All fields are required.</p>
+    <form>
+      <div class="field">
+        <label for="addCustno">Customer number</label>
+        <input type="text" id="addCustno" name="custno" maxlength="{{ limits.custno }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="custno" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addCustname">Name</label>
+        <input type="text" id="addCustname" name="custname" maxlength="{{ limits.custname }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="custname" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addAddress">Address</label>
+        <input type="text" id="addAddress" name="address" maxlength="{{ limits.address }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="address" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addPayterm">Pay terms</label>
+        <select id="addPayterm" name="payterm" required>
+          <option value="">Choose pay terms</option>
+          {% for term in form_pay_terms %}<option value="{{ term }}">{{ term }}</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="payterm" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Add Customer</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editCustomerModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editCustomerTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editCustomerTitle">Edit Customer</h2>
+    <p class="sub">The customer number cannot be changed.</p>
+    <form>
+      <div class="field">
+        <label for="editCustno">Customer number</label>
+        <input type="text" id="editCustno" disabled>
+      </div>
+      <div class="field">
+        <label for="editCustname">Name</label>
+        <input type="text" id="editCustname" name="custname" maxlength="{{ limits.custname }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="custname" hidden></p>
+      </div>
+      <div class="field">
+        <label for="editAddress">Address</label>
+        <input type="text" id="editAddress" name="address" maxlength="{{ limits.address }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="address" hidden></p>
+      </div>
+      <div class="field">
+        <label for="editPayterm">Pay terms</label>
+        <select id="editPayterm" name="payterm" required>
+          <option value="">Choose pay terms</option>
+          {% for term in form_pay_terms %}<option value="{{ term }}">{{ term }}</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="payterm" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_add or can_edit %}
+<script src="{{ url_for('static', filename='js/customers.js') }}"></script>
+{% endif %}
 {% endblock %}
