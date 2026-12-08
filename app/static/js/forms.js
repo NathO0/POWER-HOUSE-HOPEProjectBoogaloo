@@ -89,8 +89,9 @@ window.HopeForms = (function () {
   // Buttons carry data-delete or data-restore with the record's key, and data-name.
   // A key of two parts is written with a slash ("DM0007/2026-07-01"), which becomes
   // two parts of the address. data-label, when present, is how the dialog names the record.
-  // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote")
-  function wireDeleteRestore({ modal, noun, api, noteKey }) {
+  // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote"), and
+  // afterChange(deleting), which runs after a successful change instead of reloading the page
+  function wireDeleteRestore({ modal, noun, api, noteKey, afterChange }) {
     if (!modal) return;
     const title = modal.querySelector("[data-confirm-title]");
     const text = modal.querySelector("[data-confirm-text]");
@@ -141,7 +142,8 @@ window.HopeForms = (function () {
         const result = await callApi(url, deleting ? "DELETE" : "POST");
         if (result.ok) {
           leaveNote(noteKey, noun + " " + noteName + (deleting ? " deleted." : " restored."));
-          window.location.reload();
+          if (afterChange) afterChange(deleting);
+          else window.location.reload();
           return;
         }
         // A refused delete says why, for example "3 active sale(s) still exist for this customer."

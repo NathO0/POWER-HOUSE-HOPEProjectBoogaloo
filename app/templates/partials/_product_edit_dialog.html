@@ -1,0 +1,29 @@
+{# The Edit Product dialog, on the product list and the product page. Needs form_units, unit_names and limits. #}
+<div class="overlay" id="editProductModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editProductTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editProductTitle">Edit Product</h2>
+    <p class="sub">The product code cannot be changed.</p>
+    <form>
+      <div class="field">
+        <label for="editProdcode">Product code</label>
+        <input type="text" id="editProdcode" disabled>
+      </div>
+      <div class="field">
+        <label for="editDescription">Description</label>
+        <input type="text" id="editDescription" name="description" maxlength="{{ limits.description }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="description" hidden></p>
+      </div>
+      <div class="field">
+        <label for="editUnit">Unit</label>
+        <select id="editUnit" name="unit" required>
+          <option value="">Choose the unit</option>
+          {% for u in form_units %}<option value="{{ u }}">{{ u }} ({{ unit_names[u] }})</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="unit" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>

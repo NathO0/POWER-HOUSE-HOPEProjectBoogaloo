@@ -13,7 +13,7 @@ import re
 from decimal import Decimal, InvalidOperation
 
 from app.db import get_connection
-from app.listing import STATUSES, like_pattern, page_bounds, split_stamp
+from app.listing import STATUSES, TODAY_SQL, like_pattern, page_bounds, split_stamp
 from app.products import PRODCODE_RE
 
 PAGE_SIZE = 25
@@ -23,6 +23,11 @@ MAX_PRICE = Decimal("99999999.99")  # unitprice is DECIMAL(10,2)
 MIN_DATE = datetime.date(1900, 1, 1)
 MAX_DATE = datetime.date(2100, 12, 31)
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+# The right behind each action (S1-DBA-05 catalogue). The buttons and the server
+# checks both read this table, so they cannot disagree.
+RIGHTS = {"add": "products.priceAdd", "edit": "products.priceEdit", "delete": "products.priceDelete"}
+DELETE_RIGHT_NAME = "Delete Price"
 
 # What the write functions report
 OK = "ok"
@@ -50,9 +55,6 @@ STATUS_CONDITIONS = {
     "inactive": "h.is_deleted",
     "all": "TRUE",
 }
-
-# Today in the Philippines, from the database (the same rule as price_as_of())
-TODAY_SQL = "(now() AT TIME ZONE 'Asia/Manila')::date"
 
 # How many active sale lines fall in a price's window [effdate, next active price).
 # These sales get their price from this row.

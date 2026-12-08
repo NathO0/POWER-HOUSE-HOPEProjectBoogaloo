@@ -133,4 +133,5 @@ def login_required(view):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    wrapped.requires_login = True  # read by `flask rights` (app/cli.py)
     return wrapped

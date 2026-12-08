@@ -4,6 +4,7 @@ from flask import Blueprint, abort, current_app, jsonify, render_template, reque
 from app.audit import audit_name
 from app.customers import (
     CUSTNO_RE,
+    DELETE_RIGHT_NAME,
     DEFAULT_SORT,
     DELETED_DUPLICATE,
     DUPLICATE,
@@ -13,6 +14,7 @@ from app.customers import (
     MAX_SEARCH,
     NOT_FOUND,
     PAY_TERMS,
+    RIGHTS,
     SORT_COLUMNS,
     clean_customer,
     create_customer,
@@ -24,7 +26,7 @@ from app.customers import (
 from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
 from app.records import change_response, restore_hint
-from app.permissions import module_required, right_required, roles_required
+from app.permissions import action_flags, checks_module_inside, module_required, right_required, roles_required
 from app.security import current_user, login_required
 
 
@@ -36,6 +38,7 @@ FIX_FIELDS = "Please fix the highlighted fields."
 
 @customers_bp.get("/customers")
 @login_required
+@checks_module_inside("customer")
 def customer_list():
     user = current_user()
     modules = module_access(user)
@@ -85,7 +88,6 @@ def customer_list():
     def status_link(key):
         return link(status=key if key != default_status else None, page=None)
 
-    can_delete = "customers.delete" in granted
     return render_template(
         "customers.html",
         nav=build_nav(user, modules),
@@ -99,11 +101,9 @@ def customer_list():
         status_link=status_link,
         clear_link=link(q=None, terms=None, page=None),
         see_deleted=see_deleted,
-        # The buttons follow the rights. The server checks them again on every save.
-        can_add="customers.add" in granted,
-        can_edit="customers.edit" in granted,
-        can_delete=can_delete,
-        can_restore=see_deleted and can_delete,
+        # The buttons follow the rights (RIGHTS in app/customers.py), and the routes
+        # below check the same rights again on every save.
+        **action_flags(granted, RIGHTS, see_deleted),
         form_pay_terms=PAY_TERMS,
         limits={"custno": MAX_CUSTNO, "custname": MAX_NAME, "address": MAX_ADDRESS},
     )
@@ -125,7 +125,7 @@ def api_get_customer(custno):
 
 
 @customers_bp.post("/api/customers")
-@right_required("customers.add")
+@right_required(RIGHTS["add"])
 def api_add_customer():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -148,14 +148,14 @@ def api_add_customer():
         message = f"Customer number {values['custno']} already exists."
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     if result == DELETED_DUPLICATE:
-        where = restore_hint(user, "customers.delete", "Delete Customer")
+        where = restore_hint(user, RIGHTS["delete"], DELETE_RIGHT_NAME)
         message = f"Customer number {values['custno']} belongs to a deleted customer. {where}"
         return jsonify(ok=False, error=message, errors={"custno": message}), 409
     return jsonify(ok=True, customer=values), 201
 
 
 @customers_bp.patch("/api/customers/<custno>")
-@right_required("customers.edit")
+@right_required(RIGHTS["edit"])
 def api_edit_customer(custno):
     if not CUSTNO_RE.fullmatch(custno):
         return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
@@ -192,13 +192,13 @@ def change_deleted(custno, deleted):
 
 
 @customers_bp.delete("/api/customers/<custno>")
-@right_required("customers.delete")
+@right_required(RIGHTS["delete"])
 def api_delete_customer(custno):
     return change_deleted(custno, True)
 
 
 @customers_bp.post("/api/customers/<custno>/restore")
 @roles_required(*SEE_DELETED_ROLES)
-@right_required("customers.delete")
+@right_required(RIGHTS["delete"])
 def api_restore_customer(custno):
     return change_deleted(custno, False)

@@ -68,7 +68,7 @@
           <tbody>
             {% for p in data.rows %}
             <tr data-prodcode="{{ p.prodcode }}"{% if see_deleted %} data-deleted="{{ 'yes' if p.is_deleted else 'no' }}"{% endif %}{% if p.is_deleted %} class="row-inactive"{% endif %}>
-              <td>{{ p.prodcode }}</td>
+              <td><a href="{{ url_for('products.product_view', prodcode=p.prodcode) }}">{{ p.prodcode }}</a></td>
               <td class="text-col">{{ p.description or '—' }}</td>
               <td><abbr title="{{ unit_names.get(p.unit, p.unit) }}">{{ p.unit or '—' }}</abbr></td>
               <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}"><a href="{{ url_for('prices.price_list', product=p.prodcode) }}" aria-label="Price history of {{ p.prodcode }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</a></td>
@@ -127,36 +127,7 @@
 </div>
 {% endif %}
 
-{% if can_edit %}
-<div class="overlay" id="editProductModal">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editProductTitle">
-    <button class="close" data-close aria-label="Close">&times;</button>
-    <h2 id="editProductTitle">Edit Product</h2>
-    <p class="sub">The product code cannot be changed.</p>
-    <form>
-      <div class="field">
-        <label for="editProdcode">Product code</label>
-        <input type="text" id="editProdcode" disabled>
-      </div>
-      <div class="field">
-        <label for="editDescription">Description</label>
-        <input type="text" id="editDescription" name="description" maxlength="{{ limits.description }}" autocomplete="off" required>
-        <p class="field-error" data-error-for="description" hidden></p>
-      </div>
-      <div class="field">
-        <label for="editUnit">Unit</label>
-        <select id="editUnit" name="unit" required>
-          <option value="">Choose the unit</option>
-          {% for u in form_units %}<option value="{{ u }}">{{ u }} ({{ unit_names[u] }})</option>{% endfor %}
-        </select>
-        <p class="field-error" data-error-for="unit" hidden></p>
-      </div>
-      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
-      <p class="note" role="status" hidden></p>
-    </form>
-  </div>
-</div>
-{% endif %}
+{% if can_edit %}{% include "partials/_product_edit_dialog.html" %}{% endif %}
 
 {% if can_delete or can_restore %}{% set confirm_id = 'confirmProduct' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
 

@@ -38,6 +38,8 @@
   .list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
   .list-head h1 { margin: 0; }
   .head-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  /* Links that look like buttons (Clear, Previous, Next, Price history) are not underlined */
+  a.btn { display: inline-block; text-decoration: none; }
   .row-actions { white-space: nowrap; }
   .row-actions .btn + .btn { margin-left: 0.4rem; }
   .field-error { margin: 0.3rem 0 0; font-size: 0.85rem; font-weight: 600; color: #e5484d; }
@@ -93,6 +95,19 @@
   .chip-soon { background: #fbeccd; color: #7a4a00; }
   .chip-past { background: rgba(128, 128, 128, 0.16); color: var(--muted, #55625d); }
   .locked { display: inline-block; padding: 0.35rem 0.6rem; font-size: 0.8rem; font-weight: 600; color: var(--muted, #55625d); border: 1px dashed rgba(128, 128, 128, 0.5); border-radius: 0.4rem; cursor: help; }
+  /* Product page (S2-DEV-08) */
+  .sub-head { margin: 0.25rem 0 0; color: var(--muted, #55625d); }
+  .price-panel { display: grid; grid-template-columns: minmax(12rem, auto) 1fr; gap: 1rem 2rem; align-items: start; margin: 1.25rem 0 1.75rem; padding: 1.25rem 1.4rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
+  .price-panel.is-deleted { background: #f0eae6; }
+  .price-main { display: flex; flex-direction: column; gap: 0.15rem; }
+  .price-big { font-family: 'Bricolage Grotesque', 'IBM Plex Sans', sans-serif; font-size: 2.4rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .price-next { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; align-self: center; }
+  .price-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem 1.5rem; margin: 0; padding-top: 0.9rem; border-top: 1px solid rgba(128, 128, 128, 0.2); }
+  .price-facts dt { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }
+  .price-facts dd { margin: 0.15rem 0 0; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
+  .section-head h2 { margin: 0; font-size: 1.25rem; }
+  @media (max-width: 40rem) { .price-panel { grid-template-columns: 1fr; } }
   .confirm-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.25rem; }
   .confirm-actions .btn-danger { background: var(--clay, #a23b2b); color: #fff; }
   .confirm-actions .btn-danger:hover { background: #82291c; border-color: #82291c; }

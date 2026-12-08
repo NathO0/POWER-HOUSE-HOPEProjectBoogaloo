@@ -199,6 +199,16 @@ Works like customers (see Deleted customers above): Delete needs the Delete Prod
 - A new price dated today or later never touches old sales, so changing prices from now on always works. A mistake can be fixed as long as no sale has used the price yet.
 - The database does not enforce this lock. Saving through the SQL Editor can still re-price old sales.
 
+### Product page (S2-DEV-08)
+
+`/products/<code>` shows one product. Each product code in the list links there.
+
+- **Current price.** The big number is `price_as_of()` for today in Philippine time, the same value as the list, the price history and every report (S2-DBA-02), with the date it started. A product with no price shows a dash and "No price applies today".
+- **Scheduled change.** If a later price exists, the page says what it changes to and when, for example "Changes to 14.50 on 2027-01-01".
+- **Facts.** How many active prices the product has and how many active sale lines it was sold in. Admins and Superadmins also see its Status and its last change (the stamp).
+- **Recent prices.** The 5 newest, labelled Today, Scheduled or Earlier, with a link to the full price history ("Manage prices" for people with a price right).
+- **Actions.** Edit, Delete and Restore follow the same rights as on the list. A User who deletes the product from its page goes back to the list, because deleted products are hidden from Users. An Admin stays on the page, which then offers Restore. Users get 404 for a deleted product's page.
+
 ### Shared list pieces
 
 The customer and product lists share these, so the HR and sales lists in later sprints can reuse them:
@@ -397,11 +407,15 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/audit.py` | the name sent to the database's audit trail |
 | `app/navigation.py` | which modules a person may open, with their rights in each. The sidebar, the tiles and the server check all use it |
 | `app/routes/modules.py` | the module placeholder pages and `GET /api/me/rights` |
+| `app/customers.py`, `app/routes/customers.py` | the customer list, form, delete and restore |
+| `app/products.py`, `app/routes/products.py` | the product list, product page, form, delete and restore |
+| `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
+| `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
 | `app/routes/customers.py`, `app/templates/customers.html` | the Customers screen |
 | `app/security.py` | bcrypt hashing, token hashing, the session, `current_user()` and `@login_required` |
-| `app/permissions.py` | `@roles_required(...)`, `@right_required(...)`, `@module_required(...)`, `has_right()`, `has_module_access()`, and which roles may manage which |
+| `app/permissions.py` | `@roles_required(...)`, `@right_required(...)`, `@module_required(...)`, `@checks_module_inside(...)`, `has_right()`, `has_module_access()`, `action_flags()`, and which roles may manage which |
 | `app/mailer.py` | sends plain-text email through SMTP, or prints it when SMTP is not set up |
 | `app/templates/users.html`, `app/static/js/users.js` | the User Management page and its script |
 | `app/templates/set_password.html`, `forgot_password.html`, `reset_password.html` | the pages for the three link and form flows |
@@ -426,6 +440,30 @@ def example():
 def reports():
     ...
 ```
+
+### Rights for each action (S2-DEV-08)
+
+Each screen has one table that says which right each action needs, and both the buttons and the server checks read it, so they can never disagree:
+
+| Screen | Table | Add | Edit | Delete (and Restore) |
+|---|---|---|---|---|
+| Customers | `RIGHTS` in `app/customers.py` | `customers.add` | `customers.edit` | `customers.delete` |
+| Products | `RIGHTS` in `app/products.py` | `products.add` | `products.edit` | `products.delete` |
+| Price history | `RIGHTS` in `app/prices.py` | `products.priceAdd` | `products.priceEdit` | `products.priceDelete` |
+
+- Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
+- Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records.
+- Opening a module's screens takes any one right of that module, as the guide's rights catalogue has no "view" rights.
+- When the screens for HR, Sales and Reports are built, give each one a `RIGHTS` table the same way.
+
+**Check it with one command.** `flask --app app rights` lists every route and what it needs (sign-in, role, module or right), then fails with exit code 1 if:
+
+- a route that changes data (POST, PUT, PATCH, DELETE) checks no role or right, apart from the sign-in and password routes, which are public on purpose,
+- a route checks a right that is not in the `permission` table,
+- a Customer or Product right is not checked by any route,
+- a route under `/customers`, `/products`, `/prices` or their `/api/` addresses checks a right from another module.
+
+Run it before opening a pull request that adds or changes routes. A page that checks its module inside its own code (the list pages do, to reuse the result for the sidebar) is marked with `@checks_module_inside("customer")` under `@login_required`, so the command can see the check. That decorator only labels the page: the page must still call `module_access()` and `abort(403)`.
 
 Role checks only decide who can open a page. To check an individual right, use `@right_required` for a route, or `has_right(...)` in code. Superadmins always pass, and the codes are the ones in the Rights dialog, such as `customers.add` or `reports.topSales`. Hide buttons the person cannot use, but the server check is the protection. To guard a whole module, use `@module_required("hr")`: one right in the module is enough. The module codes are `customer`, `product`, `hr`, `sales` and `reports`.
 

@@ -16,6 +16,9 @@ STATUS_CONDITIONS = {
     "all": "TRUE",
 }
 
+# Today in the Philippines, worked out by the database: the same rule as price_as_of()
+TODAY_SQL = "(now() AT TIME ZONE 'Asia/Manila')::date"
+
 # Tabs, line breaks and other control characters are refused in typed text
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
