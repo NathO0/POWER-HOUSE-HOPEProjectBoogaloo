@@ -8,21 +8,16 @@ forbids ("old sales keep the price they were sold at"). This module therefore
 refuses any add, edit, delete or restore that would change the price of an
 existing active sale line, and says which sales are in the way.
 """
-import datetime
-import re
 from decimal import Decimal, InvalidOperation
 
 from app.db import get_connection
-from app.listing import STATUSES, TODAY_SQL, like_pattern, page_bounds, split_stamp
+from app.listing import MAX_DATE, MIN_DATE, STATUSES, TODAY_SQL, like_pattern, page_bounds, parse_date, split_stamp
 from app.products import PRODCODE_RE
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
 DEFAULT_SORT = "prodcode"
 MAX_PRICE = Decimal("99999999.99")  # unitprice is DECIMAL(10,2)
-MIN_DATE = datetime.date(1900, 1, 1)
-MAX_DATE = datetime.date(2100, 12, 31)
-DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # The right behind each action (S1-DBA-05 catalogue). The buttons and the server
 # checks both read this table, so they cannot disagree.
@@ -66,28 +61,6 @@ SALE_LINES_IN_WINDOW = """
        AND NOT d.is_deleted AND NOT s.is_deleted
        AND s.salesdate >= %(start)s
        AND (%(end)s::date IS NULL OR s.salesdate < %(end)s::date)"""
-
-
-def today():
-    """Today's date in the Philippines, as the database sees it."""
-    conn = get_connection()
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(f"SELECT {TODAY_SQL}")
-            return cur.fetchone()[0]
-    finally:
-        conn.close()
-
-
-def parse_date(raw):
-    """A date from YYYY-MM-DD text, or None if it is not a real date in range."""
-    if not isinstance(raw, str) or not DATE_RE.fullmatch(raw.strip()):
-        return None
-    try:
-        value = datetime.date.fromisoformat(raw.strip())
-    except ValueError:
-        return None
-    return value if MIN_DATE <= value <= MAX_DATE else None
 
 
 def clean_price(data, creating):

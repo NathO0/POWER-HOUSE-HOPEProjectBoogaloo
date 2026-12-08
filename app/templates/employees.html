@@ -21,8 +21,10 @@
 
       <div class="list-head">
         <h1>Employees</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addEmployeeButton">Add Employee</button>{% endif %}
       </div>
       <p class="lead">Search by employee number or name, and filter by department, job or whether the person still works here. The department and job shown are the ones that apply today.{% if see_deleted %} Deleted employee records are on the Inactive tab.{% endif %}</p>
+      <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('hr.employee_list') }}" role="search">
         <input type="search" name="q" value="{{ q }}" placeholder="Search by number or name" aria-label="Search employees" maxlength="100">
@@ -69,29 +71,38 @@
             <tr>
               {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
               {% macro aria_sort(keys) %}{% if sort in keys %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
-              <th scope="col"{{ aria_sort(['empno']) }}>{{ sort_header('empno', 'Emp. no.') }}</th>
+              {# On phones the number moves under the name, so the table fits #}
+              <th scope="col" class="phone-hide"{{ aria_sort(['empno']) }}>{{ sort_header('empno', 'Emp. no.') }}</th>
               <th scope="col"{{ aria_sort(['name']) }}>{{ sort_header('name', 'Name') }}</th>
               {# One column for the position: the job, with its department under it. Both sort from here. #}
               <th scope="col"{{ aria_sort(['job', 'department']) }}>{{ sort_header('job', 'Job') }} / {{ sort_header('department', 'Department') }}</th>
-              <th scope="col"{{ aria_sort(['hiredate']) }}>{{ sort_header('hiredate', 'Hired') }}</th>
-              <th scope="col"{{ aria_sort(['sepdate']) }}>{{ sort_header('sepdate', 'Left') }}</th>
+              {# One column for the dates: hired, with the separation date under it when there is one #}
+              <th scope="col"{{ aria_sort(['hiredate', 'sepdate']) }}>{{ sort_header('hiredate', 'Hired') }} / {{ sort_header('sepdate', 'Left') }}</th>
               {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for e in data.rows %}
             <tr data-empno="{{ e.empno }}" data-dept="{{ e.deptcode or '' }}" data-job="{{ e.jobcode or '' }}" data-left="{{ 'yes' if e.has_left else 'no' }}"{% if see_deleted %} data-deleted="{{ 'yes' if e.is_deleted else 'no' }}"{% endif %}{% if e.is_deleted %} class="row-inactive"{% endif %}>
-              <td>{{ e.empno }}</td>
-              <td class="text-col">{{ e.lastname or '—' }}{% if e.firstname %}, {{ e.firstname }}{% endif %}</td>
+              <td class="phone-hide">{{ e.empno }}</td>
+              <td class="text-col">{{ e.lastname or '—' }}{% if e.firstname %}, {{ e.firstname }}{% endif %}<span class="sub-line phone-only">{{ e.empno }}</span></td>
               <td class="text-col">
                 {%- if e.jobcode -%}
                   <span title="{{ e.jobcode }}">{{ e.jobdesc or e.jobcode }}</span>
                   {%- if e.deptcode %}<span class="sub-line" title="{{ e.deptcode }}">{{ e.deptname or e.deptcode }}</span>{% endif -%}
                 {%- else -%}<span title="No job history yet">—</span>{%- endif -%}
               </td>
-              <td class="date-cell">{{ e.hiredate.isoformat() if e.hiredate else '—' }}</td>
-              <td class="date-cell">{% if e.sepdate %}{{ e.sepdate.isoformat() }}{% if not e.has_left %} <span class="chip chip-soon">Upcoming</span>{% endif %}{% else %}—{% endif %}</td>
+              <td class="date-cell">
+                {{- e.hiredate.isoformat() if e.hiredate else '—' -}}
+                {%- if e.sepdate %}<span class="sub-line">{{ 'Left' if e.has_left else 'Leaves' }} <span class="date-text">{{ e.sepdate.isoformat() }}</span></span>{% endif -%}
+              </td>
               {% if see_deleted %}{% with row = e %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+              {% if can_edit %}
+              <td class="row-actions actions-col">
+                {% if not e.is_deleted %}<button type="button" class="btn btn-outline" data-edit="{{ e.empno }}" aria-label="Edit {{ e.empno }} {{ e.lastname }}, {{ e.firstname }}">Edit</button>{% endif %}
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -102,4 +113,110 @@
     </main>
   </div>
 </div>
+
+{% if can_add %}
+<div class="overlay" id="addEmployeeModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addEmployeeTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addEmployeeTitle">Add Employee</h2>
+    <p class="sub">Every field is required. The employee number cannot be changed later. The job and department come from the job history.</p>
+    <form>
+      <div class="field">
+        <label for="addEmpno">Employee number</label>
+        <input type="text" id="addEmpno" name="empno" maxlength="{{ limits.empno }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="empno" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="addLastname">Last name</label>
+          <input type="text" id="addLastname" name="lastname" maxlength="{{ limits.lastname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="lastname" hidden></p>
+        </div>
+        <div class="field">
+          <label for="addFirstname">First name</label>
+          <input type="text" id="addFirstname" name="firstname" maxlength="{{ limits.firstname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="firstname" hidden></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="addGender">Gender</label>
+        <select id="addGender" name="gender" required>
+          <option value="">Choose…</option>
+          {% for code, name in limits.genders.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="gender" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="addBirthdate">Birth date</label>
+          <input type="date" id="addBirthdate" name="birthdate" min="{{ limits.min_date }}" max="{{ limits.birth_max }}" required>
+          <p class="field-error" data-error-for="birthdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="addHiredate">Hire date</label>
+          <input type="date" id="addHiredate" name="hiredate" min="{{ limits.min_date }}" max="{{ limits.hire_max }}" required>
+          <p class="field-error" data-error-for="hiredate" hidden></p>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Add Employee</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editEmployeeModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editEmployeeTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editEmployeeTitle">Edit Employee</h2>
+    <p class="sub">The employee number cannot be changed, because job history and sales point to it.</p>
+    <form>
+      <div class="field">
+        <label for="editEmpno">Employee number</label>
+        <input type="text" id="editEmpno" disabled>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="editLastname">Last name</label>
+          <input type="text" id="editLastname" name="lastname" maxlength="{{ limits.lastname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="lastname" hidden></p>
+        </div>
+        <div class="field">
+          <label for="editFirstname">First name</label>
+          <input type="text" id="editFirstname" name="firstname" maxlength="{{ limits.firstname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="firstname" hidden></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="editGender">Gender</label>
+        <select id="editGender" name="gender" required>
+          <option value="">Choose…</option>
+          {% for code, name in limits.genders.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="gender" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="editBirthdate">Birth date</label>
+          <input type="date" id="editBirthdate" name="birthdate" min="{{ limits.min_date }}" max="{{ limits.birth_max }}" required>
+          <p class="field-error" data-error-for="birthdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="editHiredate">Hire date</label>
+          <input type="date" id="editHiredate" name="hiredate" min="{{ limits.min_date }}" max="{{ limits.hire_max }}" required>
+          <p class="field-error" data-error-for="hiredate" hidden></p>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_add or can_edit %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/employees.js') }}"></script>
+{% endif %}
 {% endblock %}

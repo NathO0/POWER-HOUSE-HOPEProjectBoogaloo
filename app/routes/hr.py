@@ -1,5 +1,7 @@
-"""Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02) and
-the employee list (S3-DEV-03)."""
+"""Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02), the
+employee list (S3-DEV-03) and the employee form (S3-DEV-04)."""
+import datetime
+
 import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
@@ -24,7 +26,7 @@ from app.departments import (
     set_department_deleted,
     update_department,
 )
-from app.listing import SEE_DELETED_ROLES, list_status
+from app.listing import SEE_DELETED_ROLES, list_status, today
 from app.navigation import build_nav, module_access
 from app.permissions import action_flags, checks_module_inside, module_required, right_required, roles_required
 from app.records import change_response, restore_hint
@@ -361,8 +363,10 @@ def api_restore_job(jobcode):
 
 
 
-# ---- Employees (S3-DEV-03): the list with search and filters --------------------------
-# Add, Edit, Delete and Restore come with S3-DEV-04 and S3-DEV-05, and salary with S3-DEV-08.
+# ---- Employees: the list with search and filters (S3-DEV-03), Add and Edit (S3-DEV-04) ----
+# Delete and Restore come with S3-DEV-05, and salary with S3-DEV-08.
+
+EMPLOYEE_NOT_FOUND = "Employee not found."
 
 @hr_bp.get("/hr/employees")
 @login_required
@@ -373,6 +377,7 @@ def employee_list():
     module = next((m for m in modules if m["module_code"] == "hr"), None)
     if module is None or not module["accessible"]:
         abort(403)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
     status, default_status, see_deleted = list_status(user["role_code"], request.args.get("status"))
 
     q = request.args.get("q", "").strip()[:employees.MAX_SEARCH]
@@ -401,6 +406,7 @@ def employee_list():
         employment = ""
 
     data = employees.employee_page(q, dept, job, employment, sort, descending, page, status=status, with_status=see_deleted)
+    flags = action_flags(granted, employees.RIGHTS, see_deleted)
 
     def link(**changes):
         args = {
@@ -447,4 +453,93 @@ def employee_list():
         status_link=status_link,
         clear_link=link(q=None, dept=None, job=None, employment=None, page=None),
         see_deleted=see_deleted,
+        # The buttons follow the rights (RIGHTS in app/employees.py), and the routes below
+        # check the same rights again on every save.
+        **flags,
+        limits=form_limits(flags),
     )
+
+
+def form_limits(flags):
+    """What the Add and Edit boxes allow, so the browser can catch mistakes before the server does."""
+    if not (flags["can_add"] or flags["can_edit"]):
+        return None
+    day = today()
+    return {
+        "empno": employees.MAX_EMPNO,
+        "lastname": employees.MAX_LASTNAME,
+        "firstname": employees.MAX_FIRSTNAME,
+        "min_date": employees.MIN_DATE.isoformat(),
+        "birth_max": day.isoformat(),
+        "hire_max": (day + datetime.timedelta(days=employees.HIRE_DAYS_AHEAD)).isoformat(),
+        "genders": employees.GENDERS,
+    }
+
+
+@hr_bp.get("/api/employees/<empno>")
+@module_required("hr")
+def api_get_employee(empno):
+    if not employees.EMPNO_RE.fullmatch(empno):
+        return jsonify(ok=False, error=EMPLOYEE_NOT_FOUND), 404
+    try:
+        employee = employees.get_employee(empno.upper())
+    except psycopg2.Error:
+        current_app.logger.exception("Loading an employee failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    if employee is None:
+        return jsonify(ok=False, error=EMPLOYEE_NOT_FOUND), 404
+    return jsonify(ok=True, employee=employee)
+
+
+@hr_bp.post("/api/employees")
+@right_required(employees.RIGHTS["add"])
+def api_add_employee():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+    try:
+        values, errors = employees.clean_employee(data, creating=True, today=today())
+        if errors:
+            return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+        result = employees.create_employee(values, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Adding an employee failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+
+    if result == employees.DUPLICATE:
+        message = f"Employee number {values['empno']} already exists."
+        return jsonify(ok=False, error=message, errors={"empno": message}), 409
+    if result == employees.DELETED_DUPLICATE:
+        message = f"Employee number {values['empno']} belongs to a deleted employee. Choose another number."
+        return jsonify(ok=False, error=message, errors={"empno": message}), 409
+    return jsonify(ok=True, employee=employees.employee_json(values["empno"], values)), 201
+
+
+@hr_bp.patch("/api/employees/<empno>")
+@right_required(employees.RIGHTS["edit"])
+def api_edit_employee(empno):
+    if not employees.EMPNO_RE.fullmatch(empno):
+        return jsonify(ok=False, error=EMPLOYEE_NOT_FOUND), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid request."), 400
+
+    code = empno.upper()
+    try:
+        values, errors = employees.clean_employee(data, creating=False, today=today())
+        if errors:
+            return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
+        result, detail = employees.update_employee(code, values, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Editing an employee failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+
+    if result == employees.NOT_FOUND:
+        return jsonify(ok=False, error=EMPLOYEE_NOT_FOUND), 404
+    if result == employees.HIRED_AFTER_LEAVING:
+        message = f"This employee left on {detail}, so the hire date must be on or before that date."
+        return jsonify(ok=False, error=message, errors={"hiredate": message}), 400
+    if result == employees.HIRED_AFTER_FIRST_JOB:
+        message = f"Their job history starts on {detail}, so the hire date must be on or before that date."
+        return jsonify(ok=False, error=message, errors={"hiredate": message}), 400
+    return jsonify(ok=True, employee=employees.employee_json(code, values, detail))

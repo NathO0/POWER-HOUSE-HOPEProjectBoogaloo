@@ -1,5 +1,8 @@
 """Helpers shared by the list screens (customers, products, and later HR and sales)."""
+import datetime
 import re
+
+from app.db import get_connection
 
 # Deleted records (guide 3.3). Admins and Superadmins read the base table, so deleted
 # rows appear under the Active / Inactive / All tabs with their Status and Stamp.
@@ -18,6 +21,11 @@ STATUS_CONDITIONS = {
 
 # Today in the Philippines, worked out by the database: the same rule as price_as_of()
 TODAY_SQL = "(now() AT TIME ZONE 'Asia/Manila')::date"
+
+# Dates typed in the forms: YYYY-MM-DD, between these two (S2-DEV-07, shared since S3-DEV-04)
+MIN_DATE = datetime.date(1900, 1, 1)
+MAX_DATE = datetime.date(2100, 12, 31)
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # Tabs, line breaks and other control characters are refused in typed text
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -77,3 +85,25 @@ def clean_text(raw, label, limit):
     if len(value) > limit:
         return None, f"{label} must be {limit} characters or fewer."
     return value, None
+
+
+def today():
+    """Today's date in the Philippines, as the database sees it."""
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(f"SELECT {TODAY_SQL}")
+            return cur.fetchone()[0]
+    finally:
+        conn.close()
+
+
+def parse_date(raw):
+    """A date from YYYY-MM-DD text, or None if it is not a real date in range."""
+    if not isinstance(raw, str) or not DATE_RE.fullmatch(raw.strip()):
+        return None
+    try:
+        value = datetime.date.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return value if MIN_DATE <= value <= MAX_DATE else None
