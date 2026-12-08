@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Audit Log | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<style>
+  /* The Audit Log (S4-DEV-08) */
+  .audit-table .when { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .audit-table .record-title { font-weight: 500; }
+  .chip-add { background: #dcefe6; color: #14532d; }
+  .chip-edit { background: #e6ecf5; color: #1e3a5f; }
+  .audit-details { margin-top: 0.4rem; }
+  .audit-details summary { cursor: pointer; color: var(--teal, #0d5c4f); font-size: 0.9rem; min-height: 1.75rem; display: inline-flex; align-items: center; }
+  .audit-details summary:hover { text-decoration: underline; }
+  .audit-details summary:focus-visible { outline: 2px solid var(--teal, #0d5c4f); outline-offset: 2px; }
+  .value-table { width: 100%; margin-top: 0.4rem; border-collapse: collapse; font-size: 0.85rem; }
+  .value-table th, .value-table td { padding: 0.3rem 0.5rem; border-top: 1px solid rgba(128, 128, 128, 0.2); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+  .value-table th { width: 34%; font-weight: 500; color: var(--muted, #55625d); white-space: normal; }
+  .value-table .before { color: var(--muted, #55625d); text-decoration: line-through; }
+  .value-table .after { font-weight: 600; }
+  .audit-table .when-line { font-variant-numeric: tabular-nums; }
+</style>
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'audit' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <div class="list-head">
+        <h1>Audit Log</h1>
+      </div>
+      <p class="lead">Every add, edit, delete and restore in the business records, and every change of rights, newest first, with who did it and when (Philippine time). The log cannot be changed. Open an entry to see what changed.</p>
+      {% for p in problems %}<p class="note" role="status" data-problem>{{ p }}</p>{% endfor %}
+
+      <form class="list-toolbar" method="get" action="{{ url_for('audit.audit_log') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Record number, table or person" aria-label="Search by record number, table or person" maxlength="100">
+        <span class="toolbar-break"></span>
+        <select name="table" class="filter-select" aria-label="Table">
+          <option value="">Every table</option>
+          {% for name, label in tables %}<option value="{{ name }}"{% if table == name %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <select name="action" class="filter-select" aria-label="Action">
+          <option value="">Every action</option>
+          {% for code, label in actions.items() %}<option value="{{ code }}"{% if action == code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <input type="search" name="by" value="{{ by }}" class="filter-select" placeholder="Done by (email)" aria-label="Done by" maxlength="100">
+        <span class="toolbar-break"></span>
+        <label class="filter-field"><span>From</span><input type="date" name="from" value="{{ date_from.isoformat() if date_from else '' }}" min="1900-01-01" max="2100-12-31"></label>
+        <label class="filter-field"><span>To</span><input type="date" name="to" value="{{ date_to.isoformat() if date_to else '' }}" min="1900-01-01" max="2100-12-31"></label>
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if filtered %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}{% if filtered %}No entries match.{% else %}The log is empty.{% endif %}
+        {% else %}Showing {{ data.first }}–{{ data.last }} of {{ '{:,}'.format(data.total) }} entr{{ 'ies' if data.total != 1 else 'y' }}{% endif %}
+      </p>
+
+      {% if data.entries %}
+      <div class="data-table-wrap">
+        <table class="data-table audit-table">
+          <thead>
+            <tr>
+              {# On phones the record takes the whole row: when, who and the action move into it #}
+              <th scope="col" class="phone-hide">When</th>
+              <th scope="col" class="phone-hide">Action</th>
+              <th scope="col">Record</th>
+              <th scope="col" class="phone-hide">Done by</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in data.entries %}
+            {% set chip = {'ADD': 'chip-add', 'EDIT': 'chip-edit', 'DELETE': 'chip-off', 'RESTORE': 'chip-on'}[e.action] | default('chip-past') %}
+            <tr data-audit-id="{{ e.audit_id }}" data-table="{{ e.table }}" data-action="{{ e.action }}" data-key="{{ e.key or '' }}">
+              <td class="when phone-hide">{{ e.at }}</td>
+              <td class="phone-hide"><span class="chip {{ chip }}">{{ e.action_label }}</span></td>
+              <td class="text-col">
+                <span class="sub-line phone-only when-line">{{ e.at }} · {{ e.by }}</span>
+                <span class="phone-only"><span class="chip {{ chip }}">{{ e.action_label }}</span></span>
+                {% if e.link %}<a class="record-title" href="{{ e.link }}">{{ e.title }}</a>{% else %}<span class="record-title">{{ e.title }}</span>{% endif %}
+                {% if e.subtitle %}<span class="sub-line">{{ e.subtitle }}</span>{% endif %}
+                {% if e.details %}
+                <details class="audit-details">
+                  <summary>{% if e.action == 'EDIT' %}{{ e.details | length }} change{{ 's' if e.details | length != 1 }}: {{ e.details | map(attribute='field') | join(', ') }}{% else %}Show the values{% endif %}</summary>
+                  <table class="value-table">
+                    {% if e.action == 'EDIT' %}
+                    <thead><tr><th scope="col">Field</th><th scope="col">Before → after</th></tr></thead>
+                    <tbody>{% for d in e.details %}<tr data-field="{{ d.name }}"><th scope="row" title="{{ d.name }}">{{ d.field }}</th><td><span class="before">{{ d.before }}</span> → <span class="after">{{ d.after }}</span></td></tr>{% endfor %}</tbody>
+                    {% else %}
+                    <tbody>{% for d in e.details %}<tr data-field="{{ d.name }}"><th scope="row" title="{{ d.name }}">{{ d.field }}</th><td>{{ d.value }}</td></tr>{% endfor %}</tbody>
+                    {% endif %}
+                  </table>
+                </details>
+                {% elif e.action == 'EDIT' %}<span class="sub-line">Only the stamp changed.</span>{% endif %}
+              </td>
+              <td class="text-col phone-hide">{{ e.by }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "partials/_pager.html" %}
+      {% endif %}
+    </main>
+  </div>
+</div>
+{% endblock %}

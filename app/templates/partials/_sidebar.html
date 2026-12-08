@@ -8,4 +8,7 @@
   <hr class="side-divider">
   <a class="side-link" data-nav="users" href="{{ url_for('users.users_page') }}">User Management</a>
   {% endif %}
+  {% if nav.can_view_audit_log %}
+  <a class="side-link" data-nav="audit" href="{{ url_for('audit.audit_log') }}"{% if active == 'audit' %} aria-current="page"{% endif %}>Audit Log</a>
+  {% endif %}
 </nav>

@@ -481,6 +481,19 @@ The Reports tile and sidebar entry open `/reports`. Any one Reports right opens 
 - **Very large totals.** The DB Admin's functions hold totals as `numeric(12,2)`, so a customer or product whose sales in the period add up to more than 9,999,999,999.99 makes the database refuse the report. The page then says so and asks for a shorter period instead of failing. Top Sales is not affected, since no one sale can be that large (S4-DEV-02).
 - **On phones** the number of sales moves under the customer, the quantity under the revenue, and the date and customer under the transaction number; tablets leave out pay term, unit, paid, items and balance. Paper shows every column.
 
+## Audit Log (S4-DEV-08)
+
+`/audit-log` lists every entry of `audit_log`: each add, edit, delete and restore in the business tables (written by the DB Admin's triggers) and each rights change (written by the Rights dialog), newest first, 50 a page.
+
+- **Superadmin only**, as the DB Admin's rule says (S4-DBA-04). The page is guarded with `@roles_required("superadmin")`, so Admins and Users get 403 even with the address, and only Superadmins see the sidebar link and the home tile (`can_view_audit_log` in `app/navigation.py`). The log itself cannot be changed: the database refuses any update or delete of `audit_log`.
+- **Everything comes from the DB Admin's `search_audit_log()`**: the filters, the order, the Philippine time (`action_at_manila`), the list of changed columns of an edit (`changed_fields`, without the stamp), the page size and the total (`total_count`). `app/auditlog.py` only decides how an entry looks.
+- **Filters**: a search over record number, table and person; **Table** (the tables the log has entries for); **Action** (Add, Edit, Delete, Restore); **Done by** (part of an email); **From** and **To**, which are Philippine days (an entry at 11:30 PM belongs to that day). Case does not matter, and a typed `_` or `%` is matched as itself, not as a wildcard (escaped with a backslash, as the DB Admin's notes ask). A value the filters do not offer is ignored; a date that is not real is left open with a note; a reversed range is read the right way round; a page past the end shows the last page.
+- **Each entry** shows when, the action, who did it, and the record: "Customer C0001" with its name, "Sale item AK0002 of TR000001", "Job history of E0001" with the job and date, "User right sales.add" with whose right it is. The record links to its own screen (the sale's page, the employee's profile, the product's page, the customer or department list with every status, and so on).
+  - **Open an entry** (no script needed, it is a `<details>` element): an edit lists each changed field with its value before and after ("2 changes: Address, Customer name"); an add, delete or restore lists the record's values. Columns get readable names ("Separation date" for `sepdate`).
+  - Password and token hashes are never shown, though no audited table holds one (`app_user` and `password_reset_token` are not audited). Values are escaped like everything else on the page.
+- On phones the record takes the whole row, with when, who and the action above it.
+- Test data: entries for rows that the test scripts removed from the database still show, and their links lead to "not found". The sample data was loaded before the triggers existed, so its records have no ADD entries.
+
 ## Email
 
 The app sends email for password resets, for new users added in User Management, and when a superadmin approves a pending account. The link in the approval email also proves the person owns the address. `app/mailer.py` does the sending, using the `SMTP_*` settings in `.env`.
@@ -711,6 +724,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
 | `app/payments.py`, `app/static/js/sale.js` | payments on the sale page; `sale.js` also shows the note a save leaves on that page |
 | `app/balances.py`, `app/templates/customer_balances.html`, `partials/_sales_nav.html`, `partials/_pay_chip.html` | Customer balances, the Sales sub-menu and the payment status chip; the balance on the Sales list is in `app/sales.py` |
+| `app/auditlog.py`, `app/routes/auditlog.py`, `app/templates/audit_log.html` | the Audit Log for the Superadmin |
 | `app/reports.py`, `app/routes/reports.py`, `app/templates/reports.html`, `report_*.html`, `partials/_report_*.html`, `app/static/js/reports.js` | the Reports page and all seven reports (the Top reports share `report_top.html`), with their print layout |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
@@ -793,7 +807,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: an Edit Sale screen (no task asks for one), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: an Edit Sale screen (no task asks for one), a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

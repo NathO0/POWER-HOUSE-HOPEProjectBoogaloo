@@ -59,9 +59,11 @@ def module_access(user):
 
 
 def build_nav(user, modules):
-    """What the sidebar and the tiles show: the modules this person may open, and
-    the User Management entry for admins and superadmins."""
+    """What the sidebar and the tiles show: the modules this person may open, the User
+    Management entry for admins and superadmins, and the Audit Log for superadmins only
+    (S4-DEV-08; the page checks the role again)."""
     return {
         "modules": [m for m in modules if m["accessible"]],
         "can_manage_users": user["role_code"] in ("admin", "superadmin"),
+        "can_view_audit_log": user["role_code"] == "superadmin",
     }
