@@ -45,10 +45,19 @@
     });
   });
 
+  // On the profile, a person who cannot see deleted employees goes back to the list after
+  // a delete, because the page they were on is now hidden from them.
+  const profile = document.querySelector("[data-employee-page]");
   wireDeleteRestore({
     modal: document.getElementById("confirmEmployeeModal"),
     noun: "Employee",
     api: "/api/employees/",
     noteKey: "employeeNote",
+    afterChange: profile
+      ? (deleting) => {
+          if (deleting && profile.dataset.seeDeleted !== "yes") window.location.href = "/hr/employees";
+          else window.location.reload();
+        }
+      : undefined,
   });
 })();

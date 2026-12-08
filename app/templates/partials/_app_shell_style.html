@@ -113,6 +113,31 @@
   /* Price history (S2-DEV-07) */
   .crumbs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.5rem; font-size: 0.85rem; color: var(--muted, #55625d); }
   .crumbs a { color: inherit; }
+  /* Employee profile (S3-DEV-07): the facts about the person, and the job timeline */
+  .profile-card { margin: 1rem 0 0.5rem; padding: 1rem 1.25rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
+  .profile-card.is-deleted { background: #f0eae6; }
+  .profile-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 1rem 1.5rem; margin: 0; }
+  .profile-facts dt { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }
+  .profile-facts dd { margin: 0.2rem 0 0; overflow-wrap: break-word; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 1.75rem 0 1rem; }
+  .section-head h2 { margin: 0; font-size: 1.25rem; }
+  .timeline { position: relative; margin: 0; padding: 0 0 0 1.5rem; list-style: none; }
+  .timeline::before { content: ""; position: absolute; left: 0.4rem; top: 0.5rem; bottom: 0.5rem; width: 2px; background: rgba(128, 128, 128, 0.3); }
+  .tl-item { position: relative; padding: 0 0 1.25rem 0.5rem; }
+  .tl-item::before { content: ""; position: absolute; left: -1.4rem; top: 0.3rem; width: 0.75rem; height: 0.75rem; border-radius: 50%; border: 2px solid #8a948f; background: var(--paper, #f6f7f4); box-sizing: border-box; }
+  .tl-current::before { border-color: var(--teal, #0d5c4f); background: var(--teal, #0d5c4f); }
+  .tl-scheduled::before { border-color: #b7791f; border-style: dashed; }
+  .tl-event::before { width: 0.55rem; height: 0.55rem; left: -1.3rem; top: 0.4rem; border-radius: 2px; background: #8a948f; }
+  .tl-when { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; font-size: 0.9rem; color: var(--muted, #55625d); }
+  .tl-title { margin-top: 0.2rem; font-weight: 600; }
+  .tl-event .tl-title { font-weight: 500; color: var(--muted, #55625d); }
+  .tl-dept { font-weight: 400; color: var(--muted, #55625d); }
+  .tl-meta { margin-top: 0.15rem; font-size: 0.9rem; }
+  .tl-pay { margin-top: 0.15rem; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+  .tl-delta { margin-left: 0.25rem; font-weight: 600; }
+  .tl-up { color: #1d6b3f; }
+  .tl-down { color: #b42318; }
+  @media (max-width: 40rem) { .profile-facts { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.9rem 1rem; } }  /* phones: two facts per row */
   .product-card, .record-card { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; align-items: center; margin: 1rem 0 0.25rem; padding: 0.9rem 1.1rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
   .product-card.is-deleted, .record-card.is-deleted { background: #f0eae6; }
   .card-label { display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }

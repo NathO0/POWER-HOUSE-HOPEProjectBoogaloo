@@ -22,7 +22,7 @@ from decimal import Decimal, InvalidOperation
 from psycopg2 import errors
 
 from app.db import get_connection
-from app.employees import EMPNO_RE
+from app.employees import EMPNO_RE, span_text
 from app.jobs import JOBCODE_RE
 from app.departments import DEPTCODE_RE
 from app.listing import MAX_DATE, MIN_DATE, STATUSES, TODAY_SQL, like_pattern, page_bounds, parse_date, split_stamp
@@ -442,3 +442,86 @@ def set_job_history_deleted(empno, jobcode, effdate, deleted, actor_name):
         return {"result": DATE_TAKEN, "detail": None}
     finally:
         conn.close()
+
+
+def describe_change(previous, record):
+    """What a record changed compared with the one before it: "First job", "Job change",
+    "Transfer" (same job, another department), "Job and department change", "Salary
+    change", or "No change". Neutral words: a new job may be a promotion or not."""
+    if previous is None:
+        return "First job"
+    new_job = record["jobcode"] != previous["jobcode"]
+    new_dept = record["deptcode"] != previous["deptcode"]
+    if new_job and new_dept:
+        return "Job and department change"
+    if new_job:
+        return "Job change"
+    if new_dept:
+        return "Transfer"
+    return "Salary change" if record["salary"] != previous["salary"] else "No change"
+
+
+def salary_change(previous, record):
+    """"+24.2%" or "-5.0%" against the record before, or "" when there is nothing to compare."""
+    if previous is None or not previous["salary"] or record["salary"] == previous["salary"]:
+        return ""
+    percent = (record["salary"] - previous["salary"]) * 100 / previous["salary"]
+    return f"{percent:+.1f}%"
+
+
+def job_timeline(empno, today, sepdate):
+    """One employee's active job records for the profile (S3-DEV-07), newest first.
+
+    Holds salaries, so only call it for someone with View Job History. Each record has
+    the job, department, salary and effective date, plus:
+      phase    "scheduled", "current", "last" (the current record of someone who has
+               left) or "earlier"
+      end      the last day it applied (the day before the next record, or the separation
+               date), or None while it still applies with nothing after it
+      span     how long it applied, or has applied so far ("5 months")
+      change   what it changed (describe_change) and salary_change against the one before
+    """
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT h.effdate, h.jobcode, j.jobdesc, h.deptcode, d.deptname, h.salary
+                     FROM jobhistory h
+                     LEFT JOIN job j ON j.jobcode = h.jobcode
+                     LEFT JOIN department d ON d.deptcode = h.deptcode
+                    WHERE h.empno = %s AND NOT h.is_deleted
+                    ORDER BY h.effdate, h.jobcode""",
+                (empno,),
+            )
+            rows = [{"effdate": r[0], "jobcode": r[1], "jobdesc": r[2], "deptcode": r[3], "deptname": r[4], "salary": r[5]}
+                    for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+    has_left = sepdate is not None and sepdate <= today
+    started = [r for r in rows if r["effdate"] <= today]
+    current = started[-1] if started else None
+    for i, record in enumerate(rows):
+        previous = rows[i - 1] if i else None
+        following = rows[i + 1] if i + 1 < len(rows) else None
+        if record["effdate"] > today:
+            record["phase"] = "scheduled"
+        elif record is current:
+            record["phase"] = "last" if has_left else "current"
+        else:
+            record["phase"] = "earlier"
+        if following is not None:
+            record["end"] = following["effdate"] - datetime.timedelta(days=1)
+        elif sepdate is not None and sepdate >= record["effdate"]:
+            record["end"] = sepdate
+        else:
+            record["end"] = None
+        # How long: to the end, or to today for what still applies
+        until = today if record["end"] is None or record["end"] >= today else record["end"] + datetime.timedelta(days=1)
+        if record["phase"] in ("last", "earlier") and record["end"] is not None:
+            until = record["end"] + datetime.timedelta(days=1)
+        record["span"] = "" if record["phase"] == "scheduled" else span_text(record["effdate"], until)
+        record["starts_in"] = (record["effdate"] - today).days if record["phase"] == "scheduled" else None
+        record["change"] = describe_change(previous, record)
+        record["salary_change"] = salary_change(previous, record)
+    return list(reversed(rows))

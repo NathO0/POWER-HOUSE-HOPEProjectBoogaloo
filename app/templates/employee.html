@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'hr' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main" data-employee-page="{{ person.empno }}" data-see-deleted="{{ 'yes' if see_deleted else 'no' }}">
+      <p class="section-label">Human Resources</p>
+      {% include "partials/_hr_nav.html" %}
+
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('hr.employee_list') }}">Employees</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ person.empno }}</span>
+      </nav>
+
+      <div class="list-head">
+        <div>
+          <h1>{{ person.name }}</h1>
+          <p class="sub-head">{{ person.empno }} · {% if person.jobdesc %}{{ person.jobdesc }}{% if person.deptname %}, {{ person.deptname }}{% endif %}{% else %}No job yet{% endif %}{% if person.has_left %} · left the company{% endif %}</p>
+        </div>
+        <div class="head-actions">
+          {% if person.is_deleted %}
+            {% if can_restore %}<button type="button" class="btn btn-solid" data-restore="{{ person.empno }}" data-name="{{ person.name }}">Restore</button>{% endif %}
+          {% else %}
+            {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ person.empno }}">Edit</button>{% endif %}
+            {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ person.empno }}" data-name="{{ person.name }}">Delete</button>{% endif %}
+          {% endif %}
+        </div>
+      </div>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      {# Everything about the person except salary, which only the timeline below shows #}
+      <section class="profile-card{% if person.is_deleted %} is-deleted{% endif %}" aria-label="Employee details">
+        <dl class="profile-facts">
+          <div><dt>Employee number</dt><dd>{{ person.empno }}</dd></div>
+          <div><dt>Gender</dt><dd>{{ person.gender_name or '—' }}</dd></div>
+          <div><dt>Birth date</dt><dd>{% if person.birthdate %}<span class="date-text">{{ person.birthdate.isoformat() }}</span>{% if person.age is not none %}<span class="cell-sub">age {{ person.age }}</span>{% endif %}{% else %}—{% endif %}</dd></div>
+          <div><dt>Hired</dt><dd>{% if person.hiredate %}<span class="date-text">{{ person.hiredate.isoformat() }}</span>{% if person.starts_later %}<span class="cell-sub">starts later</span>{% endif %}{% else %}—{% endif %}</dd></div>
+          <div><dt>Separation</dt><dd data-separation>{% if person.sepdate %}{{ 'Left' if person.has_left else 'Leaves' }} <span class="date-text">{{ person.sepdate.isoformat() }}</span>{% else %}Still employed{% endif %}</dd></div>
+          <div><dt>Service</dt><dd>{{ person.service or '—' }}</dd></div>
+          <div><dt>Job today</dt><dd data-job-today>{% if person.jobdesc %}{{ person.jobdesc }}<span class="cell-sub">since {{ person.job_since.isoformat() }}</span>{% else %}No job yet{% endif %}</dd></div>
+          <div><dt>Department</dt><dd>{{ person.deptname or '—' }}</dd></div>
+          <div><dt>Job records</dt><dd>{{ person.job_records }}</dd></div>
+          <div><dt>Sales made</dt><dd>{{ person.sales }}</dd></div>
+          {% if see_deleted %}
+          <div><dt>Status</dt><dd>{% if person.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}</dd></div>
+          <div><dt>Last change</dt><dd class="cell-sub">{% if person.stamp_parts %}{{ person.stamp_parts.action }} {{ person.stamp_parts.by }}<br>{{ person.stamp_parts.at }}{% else %}{{ person.stamp or '—' }}{% endif %}</dd></div>
+          {% endif %}
+        </dl>
+      </section>
+
+      <section aria-labelledby="timelineTitle">
+        <div class="section-head">
+          <h2 id="timelineTitle">Job timeline</h2>
+          {% if can_view_history %}<a class="btn btn-outline" href="{{ url_for('hr.job_history_list', employee=person.empno) }}">Open job history</a>{% endif %}
+        </div>
+
+        {% if not can_view_history %}
+        <p class="lead" data-timeline-hidden>The job timeline, with salaries, is shown only with the View Job History right.</p>
+        {% elif not timeline %}
+        <p class="lead" data-timeline-empty>No job record yet.{% if can_add_history %} <a href="{{ url_for('hr.job_history_list', employee=person.empno) }}">Add the first job</a> in the job history.{% endif %}</p>
+        {% else %}
+        <ol class="timeline" aria-label="Jobs, newest first">
+          {% if person.sepdate %}
+          <li class="tl-item tl-event" data-event="left">
+            <div class="tl-when"><span class="date-text">{{ person.sepdate.isoformat() }}</span></div>
+            <div class="tl-title">{{ 'Left the company' if person.has_left else 'Leaves the company' }}</div>
+          </li>
+          {% endif %}
+          {% for r in timeline %}
+          <li class="tl-item tl-{{ r.phase }}" data-phase="{{ r.phase }}" data-effdate="{{ r.effdate.isoformat() }}" data-salary="{{ r.salary }}">
+            <div class="tl-when">
+              <span class="date-text">{{ r.effdate.isoformat() }}</span>{% if r.end %} to <span class="date-text">{{ r.end.isoformat() }}</span>{% elif r.phase == 'current' %} to now{% endif %}
+              {% if r.phase == 'current' %}<span class="chip chip-on">Current</span>
+              {% elif r.phase == 'last' %}<span class="chip chip-past">Last job</span>
+              {% elif r.phase == 'scheduled' %}<span class="chip chip-soon">Scheduled</span>{% endif %}
+            </div>
+            <div class="tl-title">{{ r.jobdesc or r.jobcode }}{% if r.deptname or r.deptcode %} <span class="tl-dept">· {{ r.deptname or r.deptcode }}</span>{% endif %}</div>
+            <div class="tl-meta">{{ r.change }}{% if r.phase == 'scheduled' %} · starts in {{ r.starts_in }} day{{ 's' if r.starts_in != 1 }}{% elif r.span %} · {{ r.span }}{% if r.phase == 'current' %} so far{% endif %}{% endif %}</div>
+            <div class="tl-pay">Salary <strong>{{ salary_text(r.salary) }}</strong>{% if r.salary_change %} <span class="tl-delta {{ 'tl-up' if r.salary_change.startswith('+') else 'tl-down' }}">{{ r.salary_change }}</span>{% endif %}</div>
+          </li>
+          {% endfor %}
+          {% if person.hiredate %}
+          <li class="tl-item tl-event" data-event="hired">
+            <div class="tl-when"><span class="date-text">{{ person.hiredate.isoformat() }}</span></div>
+            <div class="tl-title">Hired</div>
+          </li>
+          {% endif %}
+        </ol>
+        {% endif %}
+      </section>
+    </main>
+  </div>
+</div>
+
+{% if can_edit and not person.is_deleted %}{% include "partials/_employee_edit_dialog.html" %}{% endif %}
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmEmployee' %}{% set confirm_delete_hint = "Delete only a record entered by mistake. If the person left the company, give them a separation date with Edit instead." %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/employees.js') }}"></script>
+{% endif %}
+{% endblock %}

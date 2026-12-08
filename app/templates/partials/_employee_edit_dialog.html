@@ -1,0 +1,59 @@
+{# The Edit Employee dialog (S3-DEV-04, S3-DEV-05), shared by the Employees list and the profile.
+   Needs limits from form_limits() in app/routes/hr.py; employees.js wires it to the [data-edit] buttons. #}
+<div class="overlay" id="editEmployeeModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editEmployeeTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editEmployeeTitle">Edit Employee</h2>
+    <p class="sub">The employee number cannot be changed, because job history and sales point to it.</p>
+    <form>
+      <div class="field">
+        <label for="editEmpno">Employee number</label>
+        <input type="text" id="editEmpno" disabled>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="editLastname">Last name</label>
+          <input type="text" id="editLastname" name="lastname" maxlength="{{ limits.lastname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="lastname" hidden></p>
+        </div>
+        <div class="field">
+          <label for="editFirstname">First name</label>
+          <input type="text" id="editFirstname" name="firstname" maxlength="{{ limits.firstname }}" autocomplete="off" required>
+          <p class="field-error" data-error-for="firstname" hidden></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="editGender">Gender</label>
+        <select id="editGender" name="gender" required>
+          <option value="">Choose…</option>
+          {% for code, name in limits.genders.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}
+        </select>
+        <p class="field-error" data-error-for="gender" hidden></p>
+      </div>
+      <div class="field-pair">
+        <div class="field">
+          <label for="editBirthdate">Birth date</label>
+          <input type="date" id="editBirthdate" name="birthdate" min="{{ limits.min_date }}" max="{{ limits.birth_max }}" required>
+          <p class="field-error" data-error-for="birthdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="editHiredate">Hire date</label>
+          <input type="date" id="editHiredate" name="hiredate" min="{{ limits.min_date }}" max="{{ limits.hire_max }}" required>
+          <p class="field-error" data-error-for="hiredate" hidden></p>
+        </div>
+      </div>
+      {# Leaving the company is not deleting the record (guide 2.3) #}
+      <div class="field">
+        <div class="label-row">
+          <label for="editSepdate">Separation date <span class="optional">(optional)</span></label>
+          <button type="button" class="link-button" data-clear-date="editSepdate" aria-label="Clear the separation date">Clear</button>
+        </div>
+        <input type="date" id="editSepdate" name="sepdate" min="{{ limits.min_date }}" max="{{ limits.sep_max }}" aria-describedby="editSepdateHelp">
+        <p class="field-help" id="editSepdateHelp">Their last day with the company. Leave it empty while they still work here.</p>
+        <p class="field-error" data-error-for="sepdate" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>

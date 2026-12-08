@@ -35,7 +35,7 @@
 
       {% if employee %}
       <div class="record-card{% if employee.is_deleted %} is-deleted{% endif %}" data-empno="{{ employee.empno }}">
-        <div><span class="card-label">Employee</span>{{ full_name }} · {{ employee.empno }}</div>
+        <div><span class="card-label">Employee</span><a href="{{ url_for('hr.employee_view', empno=employee.empno) }}">{{ full_name }}</a> · {{ employee.empno }}</div>
         <div><span class="card-label">Job today</span>{% if employee.jobdesc %}{{ employee.jobdesc }}{% if employee.deptname %} · {{ employee.deptname }}{% endif %}{% else %}—{% endif %}</div>
         <div><span class="card-label">Hired</span><span class="date-text">{{ employee.hiredate.isoformat() if employee.hiredate else '—' }}</span></div>
         {% if employee.sepdate %}<div><span class="card-label">{{ 'Left' if employee.has_left else 'Leaves' }}</span><span class="date-text">{{ employee.sepdate.isoformat() }}</span></div>{% endif %}

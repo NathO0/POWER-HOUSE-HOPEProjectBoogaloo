@@ -224,7 +224,8 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `app/records.py` | Soft delete and restore for any table: `set_record_deleted()` (locks the row, reads the database's `has_active_children` refusal), `change_response()` (the JSON answers), `can_restore()` and `restore_hint()`. Add a table to `SOFT_DELETE_TABLES` to use it. |
 | `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. Set `confirm_delete_hint` before the include for a second line shown only when deleting. |
 | `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` and `jobs.js` show the whole setup in 20 lines each. |
-| `templates/partials/_hr_nav.html` | The Human Resources sub-menu |
+| `templates/partials/_hr_nav.html` | The Human Resources sub-menu. Set `hr_current` to mark the screen a page belongs to (the profile belongs to Employees). |
+| `templates/partials/_employee_edit_dialog.html` | The Edit Employee dialog, shared by the Employees list and the profile |
 | `parse_date()` and `today()` in `app/listing.py` | A typed YYYY-MM-DD date checked to be real and between 1900 and 2100, and today's date in the Philippines from the database |
 | `label-row`, `link-button` and `field-help` in `_app_shell_style.html` | A label with a small action beside it (such as Clear), and a help line under a box |
 | `field-pair`, `phone-hide`, `phone-only` and `date-text` in `_app_shell_style.html` | Two short boxes side by side in a dialog (stacked on narrow screens); a column hidden on phones, and a line shown only on phones (the employee number moves under the name); a date that never breaks at its hyphens |
@@ -247,8 +248,7 @@ The Human Resources tile and sidebar entry open `/hr/employees`, the first HR sc
 - **Filters:** department today, job today (with **No job yet** for new hires), and **Still employed** or **Left the company**. Someone whose separation date has passed has left; a separation date still to come counts as still employed. Leaving is not the same as a deleted record (guide 2.3): `E0002` has left but is still an Active record. Only active departments and jobs are offered, and any other value in the address is ignored.
 - **Sort** by number, name (the default), job, department, hire date or separation date.
 - The **Employees today** counts on the Departments and Jobs pages link here with the matching filters, and the two numbers always agree.
-- For people with View Job History, each job title links to that employee's job history.
-- The profile comes with S3-DEV-07.
+- Each name opens the employee's profile. For people with View Job History, each job title opens their job history.
 
 ### Add and Edit Employee (S3-DEV-04)
 
@@ -301,6 +301,20 @@ The Human Resources tile and sidebar entry open `/hr/employees`, the first HR sc
 | Salary 0 to 99,999,999.99, at most 2 decimals (`salary DECIMAL(10,2) CHECK (salary >= 0)`) | Commas are allowed when typing, so 35,000 works |
 
 The employee row is locked while a record is saved, so a job change and an edit of the hire or separation date take turns.
+
+### Employee profile (S3-DEV-07)
+
+`/hr/employees/E0001` shows one employee. Any HR right opens it, as for the list; Users cannot open a deleted employee's (404), Admins see it marked Inactive with Restore.
+
+- **The header** has everything about the person **except salary**: number, gender, birth date and age, hire date, separation ("Still employed", "Left ..." or "Leaves ..."), length of service (to the separation date for someone who left), the job and department today and since when, and how many job records and sales point to them. Admins also see the status and the last change.
+- **Edit, Delete and Restore** sit in the heading and use the same dialogs as the list. After a delete, someone who cannot see deleted employees goes back to the list; an Admin stays on the profile, now Inactive.
+- **The job timeline** needs View Job History, because it shows salaries (S3-TST-04: "Employee profile header: no salary", "Job timeline: hidden or not available"). Without the right the page says so and shows no salary anywhere. With it, the employee's active job records appear newest first, between a "Hired" mark at the bottom and a "Left the company" mark at the top for someone who left. Each record shows:
+  - its dates: from the effective date to the day before the next record (or the separation date), or "to now";
+  - Current, Scheduled ("starts in 55 days") or Last job;
+  - what changed: First job, Job change, Transfer (same job, another department), Job and department change, or Salary change. The words are neutral on purpose: a new job is not always a promotion;
+  - how long it lasted ("5 months", "so far" for the current one), and the salary with its change from the record before ("+24.2%").
+- **Open job history** leads to the job history screen to add, edit or delete records. A new hire with no record yet gets an "Add the first job" link there for people with Add Job History.
+- `employee_profile()` in `app/employees.py` builds the header and `job_timeline()` in `app/jobhistory.py` the timeline. The job today comes from `employee_job_as_of()`, like everywhere else.
 
 ### Departments (S3-DEV-01)
 
@@ -549,6 +563,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/templates/set_password.html`, `forgot_password.html`, `reset_password.html` | the pages for the three link and form flows |
 | `app/templates/partials/_auth_page_style.html` | the centered layout those three pages share |
 | `app/templates/home.html`, `module.html`, `403.html` | the main page, the module placeholder page and the "no access" page |
+| `app/templates/employees.html`, `employee.html`, `job_history.html`, `departments.html`, `jobs.html` | the Human Resources screens: the employee list, the profile, job history, departments and jobs |
 | `app/templates/partials/_sidebar.html`, `_app_shell_style.html` | the sidebar and the layout of the signed-in screens |
 
 To protect a page, add `@login_required` under the route. To limit it to some roles, use `@roles_required` instead, which also checks that the person is signed in. Signed-out visitors are sent to the landing page, other roles get 403, and `/api/` routes return 401 or 403 as JSON. The check runs on the server, so hiding a button is never the only protection.
@@ -612,7 +627,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (the employee profile in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

@@ -1,6 +1,6 @@
 """Human Resources screens (Sprint 3): departments (S3-DEV-01), jobs (S3-DEV-02), the
 employee list (S3-DEV-03), the employee form (S3-DEV-04), employee delete, restore and
-separation date (S3-DEV-05), and job history (S3-DEV-06)."""
+separation date (S3-DEV-05), job history (S3-DEV-06) and the employee profile (S3-DEV-07)."""
 import datetime
 
 import psycopg2
@@ -467,6 +467,48 @@ def employee_list():
         **flags,
         limits=form_limits(flags),
         can_view_history=jobhistory.RIGHTS["view"] in granted,
+    )
+
+
+@hr_bp.get("/hr/employees/<empno>")
+@login_required
+@checks_module_inside("hr")
+def employee_view(empno):
+    """One employee's profile (S3-DEV-07): who they are, their job today and, for View Job
+    History only, the job timeline with salaries. Users cannot open a deleted employee."""
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "hr"), None)
+    if module is None or not module["accessible"]:
+        abort(403)
+    granted = {r["perm_code"] for r in module["rights"] if r["granted"]}
+    see_deleted = user["role_code"] in SEE_DELETED_ROLES
+
+    code = empno.upper()
+    if not employees.EMPNO_RE.fullmatch(code):
+        abort(404)
+    day = today()
+    person = employees.employee_profile(code, with_deleted=see_deleted, today=day)
+    if person is None:
+        abort(404)
+
+    flags = action_flags(granted, employees.RIGHTS, see_deleted)
+    can_view_history = jobhistory.RIGHTS["view"] in granted
+    # Salaries are read only for View Job History (the DBA's salary rule, S3-TST-04)
+    timeline = jobhistory.job_timeline(code, day, person["sepdate"]) if can_view_history else None
+    return render_template(
+        "employee.html",
+        nav=build_nav(user, modules),
+        hr_screens=screens_for(granted),
+        hr_current="hr.employee_list",
+        person=person,
+        timeline=timeline,
+        can_view_history=can_view_history,
+        can_add_history=can_view_history and jobhistory.RIGHTS["add"] in granted and not person["is_deleted"],
+        salary_text=jobhistory.salary_text,
+        see_deleted=see_deleted,
+        **flags,
+        limits=form_limits(flags),
     )
 
 

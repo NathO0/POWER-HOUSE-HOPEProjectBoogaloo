@@ -1,5 +1,6 @@
-"""Employees: the list (S3-DEV-03), the Add and Edit form (S3-DEV-04), and delete,
-restore and the separation date (S3-DEV-05), part of the Human Resources module.
+"""Employees: the list (S3-DEV-03), the Add and Edit form (S3-DEV-04), delete, restore
+and the separation date (S3-DEV-05), and the profile (S3-DEV-07), part of the Human
+Resources module.
 
 Leaving the company and deleting the record are different things (guide 2.3). Someone
 who left gets a separation date and stays an active record, with their job history and
@@ -407,3 +408,76 @@ def set_employee_deleted(empno, deleted, actor_name):
     sale(s) and 0 active account(s) still exist for this employee.") comes back in
     "detail". Restoring keeps the separation date, the job history stays as it was."""
     return set_record_deleted("employee", empno, deleted, actor_name)
+
+
+
+def months_between(start, end):
+    """Whole months from start to end (end not included)."""
+    months = (end.year - start.year) * 12 + (end.month - start.month)
+    if end.day < start.day:
+        months -= 1
+    return months
+
+
+def span_text(start, end):
+    """How long from start to end (end not included), in plain words: "1 year 2 months",
+    "5 months", "12 days". Empty when end is not after start."""
+    if end <= start:
+        return ""
+    months = months_between(start, end)
+    if months < 1:
+        days = (end - start).days
+        return f"{days} day{'s' if days != 1 else ''}"
+    years, months = divmod(months, 12)
+    parts = []
+    if years:
+        parts.append(f"{years} year{'s' if years != 1 else ''}")
+    if months:
+        parts.append(f"{months} month{'s' if months != 1 else ''}")
+    return " ".join(parts)
+
+
+def employee_profile(empno, with_deleted, today):
+    """One employee for the profile page (S3-DEV-07), or None if there is no such employee
+    (or they are deleted and with_deleted is False).
+
+    Holds everything about the person except salary: name, gender, birth date and age,
+    hire and separation dates, length of service, the job and department today (from
+    employee_job_as_of(), S3-DBA-01), how many active job records and sales point to
+    them, and is_deleted and the stamp for Admins. Salary stays in the job timeline,
+    which only View Job History may see (app/jobhistory.py, job_timeline).
+    """
+    source = "employee" if with_deleted else "employee_active"
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                f"""SELECT e.empno, e.lastname, e.firstname, e.gender, e.birthdate, e.hiredate, e.sepdate, e.is_deleted, e.stamp,
+                           cj.jobcode, cj.jobdesc, cj.deptcode, cj.deptname, cj.effdate,
+                           (SELECT count(*) FROM jobhistory h WHERE h.empno = e.empno AND NOT h.is_deleted),
+                           (SELECT count(*) FROM sales s WHERE s.empno = e.empno AND NOT s.is_deleted)
+                      FROM {source} e LEFT JOIN LATERAL employee_job_as_of(e.empno) cj ON TRUE
+                     WHERE e.empno = %s""",
+                (empno,),
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    (code, last, first, gender, birth, hire, sep, deleted, stamp,
+     jobcode, jobdesc, deptcode, deptname, job_since, job_records, sales) = row
+    has_left = sep is not None and sep <= today
+    service_end = sep + datetime.timedelta(days=1) if has_left else today
+    return {
+        "empno": code, "lastname": last, "firstname": first,
+        "name": f"{last or ''}, {first or ''}".strip(", ") or code,
+        "gender": gender, "gender_name": GENDERS.get(gender, gender or ""),
+        "birthdate": birth, "age": months_between(birth, today) // 12 if birth and birth <= today else None,
+        "hiredate": hire, "sepdate": sep, "has_left": has_left,
+        "starts_later": hire is not None and hire > today,
+        "service": span_text(hire, service_end) if hire and hire <= today else "",
+        "jobcode": jobcode, "jobdesc": jobdesc, "deptcode": deptcode, "deptname": deptname, "job_since": job_since,
+        "job_records": job_records, "sales": sales,
+        "is_deleted": deleted, "stamp": stamp, "stamp_parts": split_stamp(stamp) if with_deleted else None,
+    }
