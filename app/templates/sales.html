@@ -16,11 +16,12 @@
     {% include "partials/_sidebar.html" %}
 
     <main class="app-main">
+      {% include "partials/_sales_nav.html" %}
       <div class="list-head">
         <h1>Sales</h1>
         {% if can_add %}<button type="button" class="btn btn-solid" id="newSaleButton">New Sale</button>{% endif %}
       </div>
-      <p class="lead">Search by transaction number, customer or salesperson, and narrow the list to a period. Totals use each product's price on the sale's date.{% if see_deleted %} Deleted sales are on the Inactive tab.{% endif %}</p>
+      <p class="lead">Search by transaction number, customer or salesperson, and narrow the list to a period or to what is still owed. Totals use each product's price on the sale's date, and the balance is the total less the payments.{% if see_deleted %} Deleted sales are on the Inactive tab.{% endif %}</p>
       <p class="note" id="listNote" role="status" hidden></p>
 
       <form class="list-toolbar" method="get" action="{{ url_for('sales.sale_list') }}" role="search">
@@ -28,11 +29,22 @@
         <span class="toolbar-break"></span>
         <label class="filter-field"><span>From</span><input type="date" name="from" value="{{ date_from.isoformat() if date_from else '' }}" min="1900-01-01" max="2100-12-31"></label>
         <label class="filter-field"><span>To</span><input type="date" name="to" value="{{ date_to.isoformat() if date_to else '' }}" min="1900-01-01" max="2100-12-31"></label>
+        <select name="pay" class="filter-select" aria-label="Payment">
+          <option value="">Any payment status</option>
+          {% for key, (label, _) in payment_filters.items() %}
+          <option value="{{ key }}"{% if payment == key %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if custno %}<input type="hidden" name="customer" value="{{ custno }}">{% endif %}
         {% if sort != 'salesdate' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
         {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
         <button type="submit" class="btn btn-solid">Search</button>
         {% if filtered %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
       </form>
+
+      {% if custno %}
+      <p class="filter-chip" data-customer-filter>Customer: <strong>{{ customer_name or custno }}</strong> ({{ custno }}) <a class="link-button" href="{{ customer_clear_link }}">Show every customer</a></p>
+      {% endif %}
 
       {% if see_deleted %}{% set tabs_label = 'Sale status' %}{% include "partials/_status_tabs.html" %}{% endif %}
 
@@ -40,7 +52,7 @@
         {% if data.total == 0 %}
           {% if filtered %}No sales match your search.{% elif data.status == 'inactive' %}There are no deleted sales.{% else %}There are no sales yet.{% endif %}
         {% else %}
-          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} sale{{ 's' if data.total != 1 }}{% if data.status != 'inactive' %} · <span data-amount>{{ amount_text(data.amount) }}</span> in all{% endif %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} sale{{ 's' if data.total != 1 }}{% if data.status != 'inactive' %} · <span data-amount>{{ amount_text(data.amount) }}</span> in all · <span data-paid>{{ amount_text(data.paid) }}</span> paid · <span data-owed>{{ amount_text(data.owed) }}</span> still owed{% endif %}
         {% endif %}
       </p>
 
@@ -52,26 +64,34 @@
               {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
               {% macro aria_sort(key) %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
               <th scope="col"{{ aria_sort('transno') }}>{{ sort_header('transno', 'Transaction') }}</th>
-              {# On phones the date moves under the transaction number, the salesperson under the customer,
-                 and the item count under the total, so the total always shows #}
-              <th scope="col" class="phone-hide"{{ aria_sort('salesdate') }}>{{ sort_header('salesdate', 'Date') }}</th>
+              {# Tablets move the date under the transaction number, the salesperson under the customer and
+                 the item count under the total; phones also move the balance under the total #}
+              <th scope="col" class="tablet-hide"{{ aria_sort('salesdate') }}>{{ sort_header('salesdate', 'Date') }}</th>
               <th scope="col"{{ aria_sort('customer') }}>{{ sort_header('customer', 'Customer') }}</th>
-              <th scope="col" class="phone-hide"{{ aria_sort('salesperson') }}>{{ sort_header('salesperson', 'Salesperson') }}</th>
-              <th scope="col" class="num phone-hide">Items</th>
+              <th scope="col" class="tablet-hide"{{ aria_sort('salesperson') }}>{{ sort_header('salesperson', 'Salesperson') }}</th>
+              <th scope="col" class="num tablet-hide">Items</th>
               <th scope="col" class="num"{{ aria_sort('total') }}>{{ sort_header('total', 'Total') }}</th>
-              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {# What the sale still owes (S4-DEV-06); on phones it moves under the total #}
+              <th scope="col" class="num phone-hide"{{ aria_sort('balance') }}>{{ sort_header('balance', 'Balance') }}</th>
+              {% if see_deleted %}<th scope="col" class="phone-hide">Status</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for s in data.rows %}
-            <tr data-transno="{{ s.transno }}" data-total="{{ s.total_amount if s.total_amount is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if s.is_deleted else 'no' }}"{% endif %}{% if s.is_deleted %} class="row-inactive"{% endif %}>
-              <td><a href="{{ url_for('sales.sale_view', transno=s.transno) }}">{{ s.transno }}</a><span class="sub-line phone-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span></td>
-              <td class="date-cell phone-hide">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</td>
-              <td class="text-col">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line phone-only">by {{ s.salesperson or '—' }}</span></td>
-              <td class="text-col phone-hide">{{ s.salesperson or '—' }}<span class="sub-line">{{ s.empno or '' }}</span></td>
-              <td class="num phone-hide">{{ s.line_count if s.line_count is not none else '—' }}</td>
-              <td class="num">{{ amount_text(s.total_amount) }}{% if s.line_count is not none %}<span class="sub-line phone-only">{{ s.line_count }} item{{ 's' if s.line_count != 1 }}</span>{% endif %}</td>
-              {% if see_deleted %}{% with row = s %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+            <tr data-transno="{{ s.transno }}" data-total="{{ s.total_amount if s.total_amount is not none else '' }}" data-balance="{{ s.balance if s.balance is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if s.is_deleted else 'no' }}"{% endif %}{% if s.is_deleted %} class="row-inactive"{% endif %}>
+              <td><a href="{{ url_for('sales.sale_view', transno=s.transno) }}">{{ s.transno }}</a><span class="sub-line tablet-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span>{% if s.is_deleted %}<span class="phone-only item-status"><span class="chip chip-off">Inactive</span></span>{% endif %}</td>
+              <td class="date-cell tablet-hide">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</td>
+              <td class="text-col">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line tablet-only">by {{ s.salesperson or '—' }}</span></td>
+              <td class="text-col tablet-hide">{{ s.salesperson or '—' }}<span class="sub-line">{{ s.empno or '' }}</span></td>
+              <td class="num tablet-hide">{{ s.line_count if s.line_count is not none else '—' }}</td>
+              <td class="num">{{ amount_text(s.total_amount) }}{% if s.line_count is not none %}<span class="sub-line tablet-only">{{ s.line_count }} item{{ 's' if s.line_count != 1 }}</span>{% endif %}{% if s.payment_status %}<span class="sub-line phone-only">{% if s.balance > 0 %}Owes {{ amount_text(s.balance) }}{% else %}{% with status = s.payment_status %}{% include "partials/_pay_chip.html" %}{% endwith %}{% endif %}</span>{% endif %}</td>
+              <td class="num phone-hide">{% if s.payment_status %}{{ amount_text(s.balance) }}<span class="sub-line">{% with status = s.payment_status %}{% include "partials/_pay_chip.html" %}{% endwith %}</span>{% else %}—{% endif %}</td>
+              {% if see_deleted %}
+              {# The status with its stamp under it, in one column, so the list fits (S4-DEV-06) #}
+              <td class="phone-hide">{% if s.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}
+                <div class="stamp-cell item-stamp">{% if s.stamp_parts %}<span class="stamp-action">{{ s.stamp_parts.action }}</span><span class="stamp-at">{{ s.stamp_parts.at }}</span><span class="stamp-by" title="{{ s.stamp_parts.by }}">{{ s.stamp_parts.by }}</span>{% else %}{{ s.stamp or '—' }}{% endif %}</div>
+              </td>
+              {% endif %}
             </tr>
             {% endfor %}
           </tbody>

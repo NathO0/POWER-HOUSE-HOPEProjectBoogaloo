@@ -3,7 +3,7 @@ sale page with its line items (S4-DEV-02), and its payments (S4-DEV-03)."""
 import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
-from app import payments, saleitems, sales
+from app import balances, payments, saleitems, sales
 from app.audit import audit_name
 from app.listing import SEE_DELETED_ROLES, list_status, parse_date, today
 from app.navigation import build_nav, module_access
@@ -12,6 +12,9 @@ from app.records import can_restore
 from app.security import current_user, login_required
 
 sales_bp = Blueprint("sales", __name__)
+
+# The Sales sub-menu (S4-DEV-06): the sales list and the customer balances. Any Sales right opens both.
+SALES_SCREENS = [("sales.sale_list", "Sales"), ("sales.customer_balances", "Customer balances")]
 
 FIX_FIELDS = "Please fix the highlighted fields."
 SERVER_ERROR = "Server error. Please try again."
@@ -41,14 +44,23 @@ def sale_list():
     default_desc = sort in sales.DESCENDING_FIRST
     descending = {"desc": True, "asc": False}.get(request.args.get("dir"), default_desc)
     page = request.args.get("page", 1, type=int)
+    # The balance filters (S4-DEV-06): what the sale still owes, and one customer's sales
+    # (Customer balances links here). A value the filters do not offer is ignored.
+    payment = request.args.get("pay", "")
+    payment = payment if payment in sales.PAYMENT_FILTERS else None
+    custno = request.args.get("customer", "").strip().upper()
+    custno = custno if sales.CUSTNO_RE.fullmatch(custno) else None
 
-    data = sales.sale_page(q, date_from, date_to, sort, descending, page, status=status, with_status=see_deleted)
+    data = sales.sale_page(q, date_from, date_to, sort, descending, page, status=status, with_status=see_deleted,
+                           payment=payment, custno=custno)
 
     def link(**changes):
         args = {
             "q": q or None,
             "from": date_from.isoformat() if date_from else None,
             "to": date_to.isoformat() if date_to else None,
+            "pay": payment,
+            "customer": custno,
             "status": data["status"] if data["status"] != default_status else None,
             "sort": sort if sort != sales.DEFAULT_SORT else None,
             "dir": None if descending == default_desc else ("desc" if descending else "asc"),
@@ -83,18 +95,90 @@ def sale_list():
         q=q,
         date_from=date_from,
         date_to=date_to,
-        filtered=bool(q or date_from or date_to),
+        filtered=bool(q or date_from or date_to or payment or custno),
+        payment=payment,
+        payment_filters=sales.PAYMENT_FILTERS,
+        custno=custno,
+        customer_name=sales.customer_name(custno) if custno else None,
+        customer_clear_link=link(customer=None, page=None),
+        sales_screens=SALES_SCREENS,
         sort=sort,
         descending=descending,
         default_status=default_status,
         page_link=page_link,
         sort_link=sort_link,
         status_link=status_link,
-        clear_link=link(q=None, **{"from": None, "to": None}, page=None),
+        clear_link=link(q=None, **{"from": None, "to": None}, pay=None, customer=None, page=None),
         see_deleted=see_deleted,
         amount_text=sales.amount_text,
         form=form,
         **flags,
+    )
+
+
+@sales_bp.get("/sales/balances")
+@login_required
+@checks_module_inside("sales")
+def customer_balances():
+    """Customer balances (S4-DEV-06): what each active customer bought, paid and still owes,
+    from the DB Admin's customer_balances view, largest balance first. Any Sales right opens
+    it, as the sales list. Each customer links to their sales on the list."""
+    user = current_user()
+    modules = module_access(user)
+    module = next((m for m in modules if m["module_code"] == "sales"), None)
+    if module is None or not module["accessible"]:
+        abort(403)
+
+    q = request.args.get("q", "").strip()[:balances.MAX_SEARCH]
+    show = request.args.get("show", balances.DEFAULT_SHOW)
+    show = show if show in balances.SHOW else balances.DEFAULT_SHOW
+    sort = request.args.get("sort", balances.DEFAULT_SORT)
+    if sort not in balances.SORT_COLUMNS:
+        sort = balances.DEFAULT_SORT
+    default_desc = sort in balances.DESCENDING_FIRST
+    descending = {"desc": True, "asc": False}.get(request.args.get("dir"), default_desc)
+    page = request.args.get("page", 1, type=int)
+
+    try:
+        data = balances.customer_page(q, show, sort, descending, page)
+        too_large = False
+    except balances.TooLarge:
+        current_app.logger.warning("Customer balances: a customer's sales add up to more than numeric(12,2)")
+        data, too_large = None, True
+
+    def link(**changes):
+        args = {
+            "q": q or None,
+            "show": show if show != balances.DEFAULT_SHOW else None,
+            "sort": sort if sort != balances.DEFAULT_SORT else None,
+            "dir": None if descending == default_desc else ("desc" if descending else "asc"),
+            "page": None,
+        }
+        args.update(changes)
+        return url_for("sales.customer_balances", **args)
+
+    def sort_link(key):
+        key_desc = key in balances.DESCENDING_FIRST
+        want_desc = (not descending) if sort == key else key_desc
+        return link(sort=key if key != balances.DEFAULT_SORT else None,
+                    dir=None if want_desc == key_desc else ("desc" if want_desc else "asc"), page=None)
+
+    return render_template(
+        "customer_balances.html",
+        nav=build_nav(user, modules),
+        data=data,
+        too_large=too_large,
+        q=q,
+        show=show,
+        show_choices=balances.SHOW,
+        filtered=bool(q or show != balances.DEFAULT_SHOW),
+        sort=sort,
+        descending=descending,
+        page_link=lambda number: link(page=number if number > 1 else None),
+        sort_link=sort_link,
+        clear_link=link(q=None, show=None, page=None),
+        amount_text=sales.amount_text,
+        sales_screens=SALES_SCREENS,
     )
 
 

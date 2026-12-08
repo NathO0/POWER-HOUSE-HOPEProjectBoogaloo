@@ -33,7 +33,7 @@
       <section class="profile-card{% if sale.is_deleted %} is-deleted{% endif %}" aria-label="Sale details">
         <dl class="profile-facts">
           <div><dt>Sale date</dt><dd><span class="date-text">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }}</span></dd></div>
-          <div><dt>Customer</dt><dd>{{ sale.custname or '—' }}<span class="cell-sub">{{ sale.custno }}{% if sale.payterm %} · pays {{ sale.payterm }}{% endif %}</span></dd></div>
+          <div><dt>Customer</dt><dd>{{ sale.custname or '—' }}<span class="cell-sub">{{ sale.custno }}{% if sale.payterm %} · pays {{ sale.payterm }}{% endif %}</span>{% if sale.custno %}<a class="cell-sub" href="{{ url_for('sales.sale_list', customer=sale.custno) }}" data-customer-sales>All their sales</a>{% endif %}</dd></div>
           <div><dt>Salesperson</dt><dd>{{ sale.salesperson or '—' }}<span class="cell-sub">{{ sale.empno }}</span></dd></div>
           <div><dt>Items</dt><dd data-line-count>{{ sale.line_count if sale.line_count is not none else '—' }}</dd></div>
           <div><dt>Total</dt><dd><strong data-sale-total>{{ amount_text(sale.total_amount) }}</strong></dd></div>

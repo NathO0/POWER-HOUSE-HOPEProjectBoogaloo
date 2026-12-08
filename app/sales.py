@@ -1,4 +1,5 @@
-"""Sales (S4-DEV-01): the sales list and the New Sale header.
+"""Sales (S4-DEV-01): the sales list and the New Sale header. Since S4-DEV-06 the list also
+shows what each sale still owes, from the DB Admin's sales_balances view (S4-DBA-02).
 
 A sale is a header (transaction number, date, customer, salesperson) with line
 items (S4-DEV-02). Its amounts are never stored: the DB Admin's sales_totals and
@@ -47,22 +48,35 @@ SORT_COLUMNS = {
     "customer": ["lower(x.custname)", "x.salesdate", "x.transno"],
     "salesperson": ["lower(x.salesperson_name)", "x.salesdate", "x.transno"],
     "total": ["x.total_amount", "x.transno"],
+    "balance": ["x.balance", "x.salesdate", "x.transno"],
 }
 # Dates and amounts read newest or largest first unless asked otherwise
-DESCENDING_FIRST = {"salesdate", "total"}
+DESCENDING_FIRST = {"salesdate", "total", "balance"}
 
-# Users read the DB Admin's view of active sales. Admins read the sales table, so deleted
-# sales appear under their tabs; a deleted sale has no total (its lines no longer count).
+# The Payment filter (S4-DEV-06): what each choice keeps, on the view's payment_status and
+# balance. Only these fixed pieces go into the SQL.
+PAYMENT_FILTERS = {
+    "owing": ("Still owing", "x.balance > 0"),
+    "unpaid": ("Unpaid", "x.payment_status = 'Unpaid'"),
+    "partial": ("Partly paid", "x.payment_status = 'Partial'"),
+    "paid": ("Paid", "x.payment_status = 'Paid'"),
+    "none": ("No items", "x.payment_status = 'No Lines'"),
+}
+CUSTNO_RE = re.compile(r"[A-Za-z0-9]{1,5}")
+
+# Users read the DB Admin's view of active sales with what each has been paid and still owes
+# (sales_balances, built on sales_totals). Admins read the sales table, so deleted sales appear
+# under their tabs; a deleted sale has no total or balance (its lines no longer count).
 USER_SOURCE = """(SELECT transno, salesdate, custno, custname, empno, salesperson_name, line_count, total_amount,
-                         FALSE AS is_deleted, NULL::varchar AS stamp
-                    FROM sales_totals) x"""
+                         amount_paid, balance, payment_status, FALSE AS is_deleted, NULL::varchar AS stamp
+                    FROM sales_balances) x"""
 ADMIN_SOURCE = """(SELECT s.transno, s.salesdate, s.custno, c.custname, s.empno,
                           TRIM(COALESCE(e.firstname, '') || ' ' || COALESCE(e.lastname, '')) AS salesperson_name,
-                          t.line_count, t.total_amount, s.is_deleted, s.stamp
+                          b.line_count, b.total_amount, b.amount_paid, b.balance, b.payment_status, s.is_deleted, s.stamp
                      FROM sales s
                      LEFT JOIN customer c ON c.custno = s.custno
                      LEFT JOIN employee e ON e.empno = s.empno
-                     LEFT JOIN sales_totals t ON t.transno = s.transno) x"""
+                     LEFT JOIN sales_balances b ON b.transno = s.transno) x"""
 STATUS_KEEP = {"active": "NOT x.is_deleted", "inactive": "x.is_deleted", "all": "TRUE"}
 
 
@@ -71,14 +85,19 @@ def amount_text(amount):
     return "—" if amount is None else f"{amount:,.2f}"
 
 
-def sale_page(term, date_from, date_to, sort, descending, page, status="active", with_status=False, page_size=PAGE_SIZE):
-    """One page of sales that match the search, the dates and the status tab.
+def sale_page(term, date_from, date_to, sort, descending, page, status="active", with_status=False, page_size=PAGE_SIZE,
+              payment=None, custno=None):
+    """One page of sales that match the search, the dates, the payment filter, the customer
+    and the status tab.
 
     term finds the transaction number, customer number or name, or salesperson
     number or name anywhere, ignoring case. date_from and date_to (dates or None)
-    keep sales on or between them. with_status is True for Admins and Superadmins.
+    keep sales on or between them. payment is a key of PAYMENT_FILTERS or None, and
+    custno one customer's number or None. with_status is True for Admins and Superadmins.
 
-    Returns the usual dict, plus "amount": the total of the matching active sales.
+    Returns the usual dict, plus "amount", "paid" and "owed": the total, the payments and
+    the balances still owed (positive balances only, so an overpaid sale does not hide
+    what another owes) of the matching active sales, all added up in SQL.
     """
     if not with_status or status not in STATUSES:
         status = "active"
@@ -98,6 +117,11 @@ def sale_page(term, date_from, date_to, sort, descending, page, status="active",
     if date_to:
         conditions.append("x.salesdate <= %s")
         params.append(date_to)
+    if payment in PAYMENT_FILTERS:
+        conditions.append(PAYMENT_FILTERS[payment][1])
+    if custno:
+        conditions.append("x.custno = %s")
+        params.append(custno)
     where = " AND ".join(conditions) or "TRUE"
 
     conn = get_connection()
@@ -105,18 +129,20 @@ def sale_page(term, date_from, date_to, sort, descending, page, status="active",
         with conn, conn.cursor() as cur:
             cur.execute(
                 f"""SELECT count(*) FILTER (WHERE NOT x.is_deleted), count(*) FILTER (WHERE x.is_deleted), count(*),
-                           coalesce(sum(x.total_amount) FILTER (WHERE NOT x.is_deleted), 0)
+                           coalesce(sum(x.total_amount) FILTER (WHERE NOT x.is_deleted), 0),
+                           coalesce(sum(x.amount_paid) FILTER (WHERE NOT x.is_deleted), 0),
+                           coalesce(sum(x.balance) FILTER (WHERE NOT x.is_deleted AND x.balance > 0), 0)
                       FROM {source} WHERE {where}""",
                 params,
             )
-            active, inactive, everything, amount = cur.fetchone()
+            active, inactive, everything, amount, paid, owed = cur.fetchone()
             counts = dict(zip(STATUSES, (active, inactive, everything))) if with_status else None
             total = counts[status] if with_status else active
             pages, page = page_bounds(total, page, page_size)
 
             cur.execute(
                 f"""SELECT x.transno, x.salesdate, x.custno, x.custname, x.empno, x.salesperson_name,
-                           x.line_count, x.total_amount, x.is_deleted, x.stamp
+                           x.line_count, x.total_amount, x.is_deleted, x.stamp, x.amount_paid, x.balance, x.payment_status
                       FROM {source}
                      WHERE {STATUS_KEEP[status]} AND {where}
                      ORDER BY {order}
@@ -126,7 +152,8 @@ def sale_page(term, date_from, date_to, sort, descending, page, status="active",
             rows = []
             for r in cur.fetchall():
                 row = {"transno": r[0], "salesdate": r[1], "custno": r[2], "custname": r[3], "empno": r[4],
-                       "salesperson": r[5], "line_count": r[6], "total_amount": r[7], "is_deleted": r[8], "stamp": r[9]}
+                       "salesperson": r[5], "line_count": r[6], "total_amount": r[7], "is_deleted": r[8], "stamp": r[9],
+                       "amount_paid": r[10], "balance": r[11], "payment_status": r[12]}
                 if with_status:
                     row["stamp_parts"] = split_stamp(r[9])
                 rows.append(row)
@@ -137,7 +164,20 @@ def sale_page(term, date_from, date_to, sort, descending, page, status="active",
     return {
         "rows": rows, "total": total, "page": page, "pages": pages, "first": first,
         "last": first + len(rows) - 1 if rows else 0, "status": status, "counts": counts, "amount": amount,
+        "paid": paid, "owed": owed,
     }
+
+
+def customer_name(custno):
+    """A customer's name for the list's customer filter, or None (deleted ones too)."""
+    conn = get_connection()
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT custname FROM customer WHERE custno = %s", (custno,))
+            row = cur.fetchone()
+            return row[0] if row else None
+    finally:
+        conn.close()
 
 
 def _next_number(cur):

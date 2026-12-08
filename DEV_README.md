@@ -407,6 +407,21 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **Locks.** A payment locks the sale while it checks the balance and saves, and so does every item change. Without that, a payment could pass the check with a balance that an item change was lowering at the same moment, and overpay the sale.
 - **Sample data, left as it is:** TR000093 is overpaid by 1,000.00, and three payments (OR000001, OR000044, OR000051) are dated before their sales. The rules apply to new payments only.
 
+### Balances per transaction and per customer (S4-DEV-06)
+
+Everything here comes from the DB Admin's `sales_balances` and `customer_balances` views (S4-DBA-02); every sum is added up in SQL. A Sales sub-menu leads to the two screens, and any Sales right opens both.
+
+- **Per transaction: the Sales list.** The list now reads `sales_balances`, so each sale shows its **Balance** (total less active payments) with its payment status: Unpaid, Partial, Paid, or No items. The summary adds what the matching sales are worth, what was paid and what is still owed ("688,935.47 in all · 665,326.58 paid · 24,608.89 still owed"). "Still owed" adds positive balances only, so an overpaid sale (TR000093) does not hide what others owe.
+  - **Payment filter**: any status, Still owing (a balance above 0), Unpaid, Partly paid, Paid, or No items. **Sort** by balance too (largest first).
+  - **One customer's sales**: `/sales?customer=C0011` lists only that customer's sales, with a "Show every customer" link. Customer balances and each sale's page ("All their sales") link here.
+  - Admins see a deleted sale without a total or balance, and the payment filters leave it out. Their Status and Stamp now share one column, so the list fits a laptop.
+  - On tablets the date, salesperson and item count move under the transaction number, customer and total; on phones the balance moves under the total ("Owes 694.98").
+- **Per customer: Customer balances** (`/sales/balances`). Every active customer with what they bought (number of sales and total), paid and still owe, **largest balance first** (the DB Admin's order), and how many of their sales still owe something. An overpaid customer says by how much; a customer with nothing owing says "Paid up".
+  - **Search** by customer number or name. **Show**: all customers, still owing, paid up, paid more than they bought, or no sales yet. **Sort** by customer, number of sales, total sales, paid or balance. 25 a page.
+  - The summary adds up every customer that matches. Each customer with sales opens their sales on the Sales list.
+  - `customer_balances` holds its sums as `numeric(12,2)`. If one customer's sales ever add up to more than 9,999,999,999.99, the database refuses the view, and the page says so instead of failing.
+- The DB Admin's tester cases (S4-DBA-02, TC-01 to TC-06) can be run on these screens: a new sale starts Unpaid, a part payment makes it Partial, the rest makes it Paid, the customer's row adds up their sales, deleting a payment brings the balance back, and changing items moves it.
+
 ## Reports
 
 The Reports tile and sidebar entry open `/reports`. Any one Reports right opens it.
@@ -671,6 +686,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/sales.py`, `app/routes/sales.py`, `app/templates/sales.html`, `app/static/js/sales.js` | the sales list and New Sale |
 | `app/saleitems.py`, `app/templates/sale.html`, `app/static/js/saleitems.js` | the sale page and its items; the routes are in `app/routes/sales.py` |
 | `app/payments.py`, `app/static/js/sale.js` | payments on the sale page; `sale.js` also shows the note a save leaves on that page |
+| `app/balances.py`, `app/templates/customer_balances.html`, `partials/_sales_nav.html`, `partials/_pay_chip.html` | Customer balances, the Sales sub-menu and the payment status chip; the balance on the Sales list is in `app/sales.py` |
 | `app/reports.py`, `app/routes/reports.py`, `app/templates/reports.html`, `report_*.html`, `partials/_report_*.html`, `app/static/js/reports.js` | the Reports page and all seven reports (the Top reports share `report_top.html`), with their print layout |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
@@ -753,7 +769,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the balance views (S4-DEV-06), the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

@@ -28,14 +28,9 @@
   .list-toolbar .top-help { flex-basis: 100%; margin: 0; }
   /* Seven reports: a slightly smaller sub-menu keeps them on one line on a laptop */
   .report-page .sub-nav { column-gap: 1rem; font-size: 0.95rem; }
-  /* Words that join a sub-line on phones only (phone-only would start a new line) */
-  .data-table .phone-inline { display: none; }
-  @media screen and (max-width: 40rem) { .data-table .phone-inline { display: inline; } }
   /* Reports are dense: a little less space between columns than the lists (phones keep their own) */
   @media screen and (min-width: 40.01rem) { .report-page .data-table th, .report-page .data-table td { padding-left: 0.5rem; padding-right: 0.5rem; } }
   .data-table .line-date { font-weight: 600; font-variant-numeric: tabular-nums; }  /* phones only (phone-only shows it as a line) */
-  /* A column that tablets and phones leave out (the screen only: paper shows every column) */
-  @media screen and (max-width: 52rem) { .data-table .tablet-hide { display: none; } }
   @media print {
     @page {
       margin: 14mm 12mm 16mm;

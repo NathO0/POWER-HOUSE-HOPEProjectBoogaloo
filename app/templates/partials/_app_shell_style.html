@@ -157,6 +157,16 @@
   .item-status { margin-top: 0.35rem; }
   .data-table tfoot .balance-row th, .data-table tfoot .balance-row td { border-bottom: 0; font-weight: 600; }  /* under Paid on the sale page (S4-DEV-03) */
   .data-table tfoot th .sub-line { font-weight: 400; }
+  /* S4-DEV-06: the customer a sales list is narrowed to, and words that join a sub-line on phones only */
+  .filter-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0 0 0.75rem; }
+  .data-table .phone-inline { display: none; }
+  @media screen and (max-width: 40rem) {
+    .data-table .phone-inline { display: inline; }
+    .data-table td.num .sub-line { white-space: normal; }  /* a line under an amount may wrap on a phone */
+  }
+  /* A column tablets and phones leave out, and a line only they show (the screen only: paper shows every column) */
+  .data-table .tablet-only { display: none; }
+  @media screen and (max-width: 52rem) { .data-table .tablet-hide { display: none; } .data-table .tablet-only { display: block; } }
   .product-card, .record-card { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; align-items: center; margin: 1rem 0 0.25rem; padding: 0.9rem 1.1rem; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.75rem; background: var(--white, #fff); }
   .product-card.is-deleted, .record-card.is-deleted { background: #f0eae6; }
   .card-label { display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted, #55625d); }

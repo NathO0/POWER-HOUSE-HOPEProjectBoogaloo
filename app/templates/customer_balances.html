@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Customer balances | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'sales' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      {% include "partials/_sales_nav.html" %}
+      <div class="list-head">
+        <h1>Customer balances</h1>
+      </div>
+      <p class="lead">What each customer has bought, paid and still owes, over all their sales, largest balance first. Open a customer to see their sales and what each one owes.</p>
+
+      <form class="list-toolbar" method="get" action="{{ url_for('sales.customer_balances') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Customer number or name" aria-label="Search customers by number or name" maxlength="100">
+        <span class="toolbar-break"></span>
+        <select name="show" class="filter-select" aria-label="Show">
+          {% for key, (label, _) in show_choices.items() %}
+          <option value="{{ key }}"{% if show == key %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% if sort != 'balance' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if filtered %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      {% if too_large %}
+      <p class="note" role="alert" data-too-large>A customer's sales add up to more than 9,999,999,999.99, more than the balances can add up. Ask the DB Admin to check the largest sales.</p>
+      {% else %}
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if filtered %}No customers match.{% else %}There are no customers yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} customer{{ 's' if data.total != 1 }} · <span data-sold>{{ amount_text(data.sums.total_sales) }}</span> sold · <span data-paid>{{ amount_text(data.sums.total_paid) }}</span> paid · <span data-owed>{{ amount_text(data.sums.owed) }}</span> still owed
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
+              {% macro aria_sort(key) %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
+              {# On phones the pay term and the number of sales move under the name, and what was
+                 sold and paid under the balance #}
+              <th scope="col"{{ aria_sort('customer') }}>{{ sort_header('customer', 'Customer') }}</th>
+              <th scope="col" class="phone-hide">Pay term</th>
+              <th scope="col" class="num phone-hide"{{ aria_sort('count') }}>{{ sort_header('count', 'Sales') }}</th>
+              <th scope="col" class="num phone-hide"{{ aria_sort('sales') }}>{{ sort_header('sales', 'Total sales') }}</th>
+              <th scope="col" class="num phone-hide"{{ aria_sort('paid') }}>{{ sort_header('paid', 'Paid') }}</th>
+              <th scope="col" class="num"{{ aria_sort('balance') }}>{{ sort_header('balance', 'Balance') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in data.rows %}
+            <tr data-custno="{{ c.custno }}" data-balance="{{ c.total_balance }}">
+              <td class="text-col">{% if c.transaction_count %}<a href="{{ url_for('sales.sale_list', customer=c.custno) }}">{{ c.custname }}</a>{% else %}{{ c.custname }}{% endif %}<span class="sub-line">{{ c.custno }}<span class="phone-inline"> · {{ c.payterm or '' }} · {{ c.transaction_count }} sale{{ 's' if c.transaction_count != 1 }}</span></span></td>
+              <td class="phone-hide">{{ c.payterm or '' }}</td>
+              <td class="num phone-hide">{{ c.transaction_count }}</td>
+              <td class="num phone-hide">{{ amount_text(c.total_sales) }}</td>
+              <td class="num phone-hide">{{ amount_text(c.total_paid) }}</td>
+              <td class="num"><strong>{{ amount_text(c.total_balance) }}</strong>
+                {%- if c.open_count %}<span class="sub-line" data-open>{{ c.open_count }} sale{{ 's' if c.open_count != 1 }} still owing</span>
+                {%- elif c.total_balance < 0 %}<span class="sub-line">Paid {{ amount_text(-c.total_balance) }} more</span>
+                {%- elif c.transaction_count %}<span class="sub-line">Paid up</span>{% endif %}
+                <span class="sub-line phone-only">{{ amount_text(c.total_sales) }}&nbsp;sold, {{ amount_text(c.total_paid) }}&nbsp;paid</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% include "partials/_pager.html" %}
+      {% endif %}
+      {% endif %}
+    </main>
+  </div>
+</div>
+{% endblock %}

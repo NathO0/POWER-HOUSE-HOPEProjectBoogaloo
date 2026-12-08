@@ -1,0 +1,2 @@
+{# A sale's payment status from sales_balances, as a chip. Needs status (payment_status). #}
+{% set chip_class = {'Paid': 'chip-on', 'Partial': 'chip-soon', 'Unpaid': 'chip-off'}[status] | default('chip-past') %}<span class="chip {{ chip_class }}" data-pay-status>{{ 'No items' if status == 'No Lines' else status }}</span>

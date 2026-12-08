@@ -1,0 +1,6 @@
+{# The Sales sub-menu (S4-DEV-06). Needs sales_screens: the (endpoint, label) pairs, SALES_SCREENS in app/routes/sales.py. #}
+<nav class="sub-nav" aria-label="Sales">
+  {% for endpoint, label in sales_screens %}
+  <a class="sub-link" href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
