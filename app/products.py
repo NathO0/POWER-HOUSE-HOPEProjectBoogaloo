@@ -2,6 +2,7 @@ import re
 
 from app.db import get_connection
 from app.listing import STATUS_CONDITIONS, STATUSES, clean_text, like_pattern, page_bounds, split_stamp
+from app.records import set_record_deleted
 
 PAGE_SIZE = 25
 MAX_SEARCH = 100
@@ -237,3 +238,17 @@ def update_product(prodcode, description, unit, actor_name):
             return OK if cur.rowcount == 1 else NOT_FOUND
     finally:
         conn.close()
+
+
+def set_product_deleted(prodcode, deleted, actor_name):
+    """Soft-delete (deleted=True) or restore (deleted=False) one product.
+
+    See set_record_deleted in app/records.py. The database refuses to delete a
+    product while it has active sale lines or active prices (S2-DBA-04), and its
+    reason, for example "0 active sale line(s) and 1 active price(s) still exist
+    for this product.", comes back in "detail". Every sample product has a price,
+    so a product's prices have to be deleted first. Deleting a product does not
+    delete its prices for you: they have their own Delete Price right. Restoring a
+    product does not restore its prices either.
+    """
+    return set_record_deleted("product", prodcode, deleted, actor_name)

@@ -154,7 +154,7 @@ Deleting a customer is a soft delete: the row stays in the database with `is_del
 `/products` lists the products with their code, description, unit and current price (S2-DEV-04). The Product tile and sidebar entry lead there.
 
 - **Who can open it.** Anyone holding at least one Product right (Add, Edit or Delete Product, or Add, Edit or Delete Price). There is no separate "view product" right. Everyone else gets the "no access" screen.
-- **Users** see active products only, read from the `product_current_price` view, without Status or Stamp. **Admins and Superadmins** read the `product` table with the Active, Inactive and All tabs, the shaded deleted rows and the Status and Stamp columns, exactly as on the customer list. Delete and Restore buttons come with S2-DEV-06.
+- **Users** see active products only, read from the `product_current_price` view, without Status or Stamp. **Admins and Superadmins** read the `product` table with the Active, Inactive and All tabs, the shaded deleted rows and the Status and Stamp columns, exactly as on the customer list.
 - **Current price.** The price that applies today in Philippine time, from the database function `price_as_of()` (S2-DBA-02). A future-dated price is ignored until its date, and a deleted price row is skipped. A product with no price yet shows a dash. Prices show two decimals with a thousands separator, for example `1,250.00`. The app never works out prices itself, so every screen and report agrees.
 - **Search.** The box matches the product code or description anywhere in the text, ignoring upper and lower case. `%`, `_` and `!` are searched as plain text. Only these two columns are searched, because they have the search indexes (S2-DBA-01).
 - **Filter.** The unit drop-down lists the units in use (`pc`, `ea`, `mtr`, `pkg`, `ltr`) and works together with the search.
@@ -166,9 +166,17 @@ Deleting a customer is a soft delete: the row stays in the database with `is_del
 - **Add Product** (right `products.add`) asks for the code, description and unit, all required. The code is 1 to 6 letters or digits and is saved in capitals. The description is up to 30 characters. The unit is chosen from `pc`, `ea`, `mtr`, `pkg` and `ltr`, the same list as the database rule (`unit_ck`, required since S2-DBA-03).
 - **Edit Product** (right `products.edit`) changes the description and unit. The code cannot be changed. Deleted products have no Edit button, and editing one through the API answers 404.
 - **No price on the form.** A new product has no price, so the list shows a dash until a price is added to its price history (Add Price, S2-DEV-07). The message after Add says so.
-- A code that is already taken is refused, whatever its case. So is a code that belongs to a deleted product, because the deleted row still holds it. That message changes to "restore it" once S2-DEV-06 adds Restore.
+- A code that is already taken is refused, whatever its case. So is a code that belongs to a deleted product, because the deleted row still holds it: the message says to restore that product instead.
 - Each error appears under its box. The database stamps the row `ADD` or `EDIT` with the person's email and writes the `audit_log` entry. Saving without changing anything keeps the old stamp and writes nothing.
 - The buttons follow the rights, and the server checks the right again on every save. A person with only a price right can open the list but sees no Add or Edit button.
+
+### Delete and Restore Product (S2-DEV-06)
+
+Works like customers (see Deleted customers above): Delete needs the Delete Product right, Restore needs Admin or Superadmin plus that right, both ask for confirmation, and the database writes the `DELETE` or `RESTORE` stamp and the `audit_log` entry.
+
+- **A product with active sale lines or active prices cannot be deleted** (S2-DBA-04). The dialog shows the database's reason, for example "0 active sale line(s) and 1 active price(s) still exist for this product." Every sample product has at least one price, so its prices have to be deleted first, in the price history (Delete Price, S2-DEV-07). The demo products `DM0006` (no price) and `DM0008` (one price) are there for testing this.
+- **Deleting a product never deletes its prices for you**, and restoring a product does not restore them. Prices have their own Delete Price right, so a person who may delete products is not automatically allowed to delete prices. If the team decides that deleting a product should also delete its prices, that is a change to `set_product_deleted()` in `app/products.py`.
+- A person who tries to add the code of a deleted product is told how to get it back: "Restore it from the Inactive tab" if they can, "Restoring it needs the Delete Product right" for an Admin without that right, and "Ask an admin to restore it" for a User. Customers give the same three answers.
 
 ### Shared list pieces
 
@@ -182,6 +190,10 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `templates/partials/_pager.html` | Previous / Next paging |
 | `static/js/forms.js` | `HopeForms`: `callApi()`, `openModal()`, `submitForm()` with errors under each box, and the note shown after a save reloads the page. Load it before the screen's own script. |
 | `clean_text()` in `app/listing.py` | The check for one required text box: trimmed, not empty, no control characters, not too long |
+| `app/records.py` | Soft delete and restore for any table: `set_record_deleted()` (locks the row, reads the database's `has_active_children` refusal), `change_response()` (the JSON answers), `can_restore()` and `restore_hint()`. Add a table to `SOFT_DELETE_TABLES` to use it. |
+| `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. |
+
+Every dialog opened through `forms.js` puts the keyboard focus inside it: on the first box for Add and Edit, and on Cancel for Delete, so pressing Enter by accident never deletes anything.
 
 ## Email
 
@@ -333,6 +345,8 @@ The product endpoints work the same way. `prodcode` must be 1 to 6 letters or di
 | `GET /api/products/<prodcode>` | none (any Product right) | 200 with `product` | 404 not found or deleted |
 | `POST /api/products` | `prodcode`, `description`, `unit` (Add Product) | 201 with `product` | 400 with `errors` per field, 409 code in use or belongs to a deleted product |
 | `PATCH /api/products/<prodcode>` | `description`, `unit` (Edit Product) | 200 with `product` | 400 with `errors` per field, 404 not found or deleted |
+| `DELETE /api/products/<prodcode>` | none (Delete Product) | 200 | 404 not found, 409 already deleted, 409 has active sale lines or prices (with `detail` saying how many of each) |
+| `POST /api/products/<prodcode>/restore` | none (Admin or Superadmin, and Delete Product) | 200 | 404 not found, 409 already active |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 

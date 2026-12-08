@@ -17,7 +17,9 @@ window.HopeForms = (function () {
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
     const first = focusTarget || modal.querySelector("input:not([disabled]), select");
-    if (first) first.focus();
+    // The dialog fades in from visibility: hidden, and a hidden element ignores focus(),
+    // so wait until the browser has drawn it as visible.
+    if (first) requestAnimationFrame(() => requestAnimationFrame(() => first.focus()));
   }
 
   function clearErrors(form) {
@@ -83,5 +85,77 @@ window.HopeForms = (function () {
     sessionStorage.removeItem(key);
   }
 
-  return { callApi, openModal, clearErrors, showErrors, submitForm, leaveNote, showLeftNote };
+  // Delete and Restore through one confirm dialog (partials/_confirm_dialog.html).
+  // Buttons carry data-delete or data-restore with the record's key, and data-name.
+  // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote")
+  function wireDeleteRestore({ modal, noun, api, noteKey }) {
+    if (!modal) return;
+    const title = modal.querySelector("[data-confirm-title]");
+    const text = modal.querySelector("[data-confirm-text]");
+    const confirmButton = modal.querySelector("[data-confirm-button]");
+    const cancelButton = modal.querySelector(".confirm-actions [data-close]");
+    const note = modal.querySelector(".note");
+    const canRestore = modal.dataset.canRestore === "yes";
+    const lower = noun.toLowerCase();
+    let pending = null; // { deleting: true or false, key }
+
+    function askToConfirm(deleting, key, name) {
+      pending = { deleting, key };
+      const label = key + (name ? " (" + name + ")" : "");
+      if (deleting) {
+        title.textContent = "Delete " + lower + "?";
+        text.textContent =
+          noun + " " + label + " will be removed from the active list. " +
+          (canRestore ? "It stays on the Inactive tab, where you can restore it." : "Only an admin can restore it.");
+        confirmButton.textContent = "Delete";
+        confirmButton.className = "btn btn-danger";
+      } else {
+        title.textContent = "Restore " + lower + "?";
+        text.textContent = noun + " " + label + " will be active again.";
+        confirmButton.textContent = "Restore";
+        confirmButton.className = "btn btn-solid";
+      }
+      note.hidden = true;
+      note.textContent = "";
+      confirmButton.hidden = false;
+      confirmButton.disabled = false;
+      openModal(modal, cancelButton); // the safe choice has the focus
+    }
+
+    document.querySelectorAll("[data-delete]").forEach((button) => {
+      button.addEventListener("click", () => askToConfirm(true, button.dataset.delete, button.dataset.name));
+    });
+    document.querySelectorAll("[data-restore]").forEach((button) => {
+      button.addEventListener("click", () => askToConfirm(false, button.dataset.restore, button.dataset.name));
+    });
+
+    confirmButton.addEventListener("click", async () => {
+      if (!pending) return;
+      const { deleting, key } = pending;
+      confirmButton.disabled = true;
+      try {
+        const url = api + encodeURIComponent(key) + (deleting ? "" : "/restore");
+        const result = await callApi(url, deleting ? "DELETE" : "POST");
+        if (result.ok) {
+          leaveNote(noteKey, noun + " " + key + (deleting ? " deleted." : " restored."));
+          window.location.reload();
+          return;
+        }
+        // A refused delete says why, for example "3 active sale(s) still exist for this customer."
+        note.textContent = [result.error || "Something went wrong.", result.detail].filter(Boolean).join(" ");
+        note.hidden = false;
+        if (result.detail) {
+          confirmButton.hidden = true; // trying again cannot work until the related records are deleted
+          cancelButton.focus();
+        }
+      } catch (err) {
+        note.textContent = "Could not reach the server. Please try again.";
+        note.hidden = false;
+      } finally {
+        confirmButton.disabled = false;
+      }
+    });
+  }
+
+  return { callApi, openModal, clearErrors, showErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore };
 })();

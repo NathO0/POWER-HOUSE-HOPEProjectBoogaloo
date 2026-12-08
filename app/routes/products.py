@@ -2,9 +2,9 @@ import psycopg2
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 
 from app.audit import audit_name
-from app.listing import list_status
+from app.listing import SEE_DELETED_ROLES, list_status
 from app.navigation import build_nav, module_access
-from app.permissions import module_required, right_required
+from app.permissions import module_required, right_required, roles_required
 from app.products import (
     DEFAULT_SORT,
     DELETED_DUPLICATE,
@@ -21,8 +21,10 @@ from app.products import (
     create_product,
     get_product,
     product_page,
+    set_product_deleted,
     update_product,
 )
+from app.records import change_response, restore_hint
 from app.security import current_user, login_required
 
 
@@ -100,6 +102,8 @@ def product_list():
         # The buttons follow the rights. The server checks them again on every save.
         can_add="products.add" in granted,
         can_edit="products.edit" in granted,
+        can_delete="products.delete" in granted,
+        can_restore=see_deleted and "products.delete" in granted,
         form_units=UNITS,
         limits={"prodcode": MAX_PRODCODE, "description": MAX_DESCRIPTION},
     )
@@ -131,8 +135,9 @@ def api_add_product():
     if errors:
         return jsonify(ok=False, error=FIX_FIELDS, errors=errors), 400
 
+    user = current_user()
     try:
-        result = create_product(values["prodcode"], values["description"], values["unit"], audit_name(current_user()))
+        result = create_product(values["prodcode"], values["description"], values["unit"], audit_name(user))
     except psycopg2.Error:
         current_app.logger.exception("Adding a product failed")
         return jsonify(ok=False, error="Server error. Please try again."), 500
@@ -141,7 +146,8 @@ def api_add_product():
         message = f"Product code {values['prodcode']} already exists."
         return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
     if result == DELETED_DUPLICATE:
-        message = f"Product code {values['prodcode']} belongs to a deleted product, so it cannot be used again."
+        where = restore_hint(user, "products.delete", "Delete Product")
+        message = f"Product code {values['prodcode']} belongs to a deleted product. {where}"
         return jsonify(ok=False, error=message, errors={"prodcode": message}), 409
     return jsonify(ok=True, product=values), 201
 
@@ -167,3 +173,31 @@ def api_edit_product(prodcode):
     if result == NOT_FOUND:
         return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
     return jsonify(ok=True, product={"prodcode": prodcode, **values})
+
+
+def change_deleted(prodcode, deleted):
+    """Shared by Delete and Restore. The decorators on each route check who may do it."""
+    if not PRODCODE_RE.fullmatch(prodcode):
+        return jsonify(ok=False, error=NOT_FOUND_MESSAGE), 404
+    try:
+        outcome = set_product_deleted(prodcode, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting a product failed" if deleted else "Restoring a product failed")
+        return jsonify(ok=False, error="Server error. Please try again."), 500
+    return change_response(
+        outcome, "Product", prodcode,
+        f"Product {prodcode} cannot be deleted while it still has sale lines or prices.",
+    )
+
+
+@products_bp.delete("/api/products/<prodcode>")
+@right_required("products.delete")
+def api_delete_product(prodcode):
+    return change_deleted(prodcode, True)
+
+
+@products_bp.post("/api/products/<prodcode>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required("products.delete")
+def api_restore_product(prodcode):
+    return change_deleted(prodcode, False)
