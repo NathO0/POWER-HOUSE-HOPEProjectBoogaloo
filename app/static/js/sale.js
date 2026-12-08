@@ -11,6 +11,7 @@
   // New Sale and item changes leave "itemNote", payments "paymentNote".
   showLeftNote("itemNote", listNote);
   showLeftNote("paymentNote", listNote);
+  showLeftNote("saleNote", listNote);
 
   function money(cents) {
     return (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -64,6 +65,32 @@
       );
     });
   }
+
+  // ---- Delete Sale and Restore Sale (S4-DEV-07) ----
+  wireDeleteRestore({
+    modal: document.getElementById("confirmSaleModal"),
+    scope: document.querySelector("[data-sale-actions]"),
+    noun: "Sale",
+    api: "/api/sales/",
+    noteKey: "saleNote",
+    deleteText: (label, canRestore) =>
+      "Sale " + label + " will be removed from the sales list and from every total and report. " +
+      (canRestore ? "It stays on the Inactive tab, where you can restore it." : "Only an admin can restore it."),
+    restoreText: (label) =>
+      "Sale " + label + " will be active again. Its items and payments stay deleted until you restore them on this page.",
+    afterChange: (deleting) => {
+      if (deleting && page.dataset.seeDeleted !== "yes") {
+        // A user cannot open a deleted sale: back to the list, where the note is shown
+        window.location.href = "/sales";
+        return;
+      }
+      if (!deleting) {
+        // The DB Admin's reminder (S4-DBA-05): the header comes back alone
+        leaveNote("saleNote", "Sale " + transno + " restored. Its items and payments are still deleted: restore the ones you need below.");
+      }
+      window.location.reload();
+    },
+  });
 
   // ---- Delete and Restore a payment: one confirm dialog for both (forms.js) ----
   wireDeleteRestore({

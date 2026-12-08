@@ -64,32 +64,42 @@
               {% macro sort_header(key, label) %}<a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>{% endmacro %}
               {% macro aria_sort(key) %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}{% endmacro %}
               <th scope="col"{{ aria_sort('transno') }}>{{ sort_header('transno', 'Transaction') }}</th>
-              {# Tablets move the date under the transaction number, the salesperson under the customer and
-                 the item count under the total; phones also move the balance under the total #}
+              {# The item count sits under the total. Tablets move the date under the transaction number
+                 and the salesperson under the customer; phones also move the customer under the
+                 transaction number and the balance under the total, so Delete and Restore fit #}
               <th scope="col" class="tablet-hide"{{ aria_sort('salesdate') }}>{{ sort_header('salesdate', 'Date') }}</th>
-              <th scope="col"{{ aria_sort('customer') }}>{{ sort_header('customer', 'Customer') }}</th>
+              <th scope="col" class="phone-hide"{{ aria_sort('customer') }}>{{ sort_header('customer', 'Customer') }}</th>
               <th scope="col" class="tablet-hide"{{ aria_sort('salesperson') }}>{{ sort_header('salesperson', 'Salesperson') }}</th>
-              <th scope="col" class="num tablet-hide">Items</th>
               <th scope="col" class="num"{{ aria_sort('total') }}>{{ sort_header('total', 'Total') }}</th>
               {# What the sale still owes (S4-DEV-06); on phones it moves under the total #}
               <th scope="col" class="num phone-hide"{{ aria_sort('balance') }}>{{ sort_header('balance', 'Balance') }}</th>
               {% if see_deleted %}<th scope="col" class="phone-hide">Status</th>{% endif %}
+              {% if can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for s in data.rows %}
             <tr data-transno="{{ s.transno }}" data-total="{{ s.total_amount if s.total_amount is not none else '' }}" data-balance="{{ s.balance if s.balance is not none else '' }}"{% if see_deleted %} data-deleted="{{ 'yes' if s.is_deleted else 'no' }}"{% endif %}{% if s.is_deleted %} class="row-inactive"{% endif %}>
-              <td><a href="{{ url_for('sales.sale_view', transno=s.transno) }}">{{ s.transno }}</a><span class="sub-line tablet-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span>{% if s.is_deleted %}<span class="phone-only item-status"><span class="chip chip-off">Inactive</span></span>{% endif %}</td>
+              <td><a href="{{ url_for('sales.sale_view', transno=s.transno) }}">{{ s.transno }}</a><span class="sub-line tablet-only"><span class="date-text">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</span></span><span class="sub-line phone-only">{{ s.custname or s.custno or '—' }}</span>{% if s.is_deleted %}<span class="phone-only item-status"><span class="chip chip-off">Inactive</span></span>{% endif %}</td>
               <td class="date-cell tablet-hide">{{ s.salesdate.isoformat() if s.salesdate else '—' }}</td>
-              <td class="text-col">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line tablet-only">by {{ s.salesperson or '—' }}</span></td>
+              <td class="text-col phone-hide">{{ s.custname or '—' }}<span class="sub-line">{{ s.custno or '' }}</span><span class="sub-line tablet-only">by {{ s.salesperson or '—' }}</span></td>
               <td class="text-col tablet-hide">{{ s.salesperson or '—' }}<span class="sub-line">{{ s.empno or '' }}</span></td>
-              <td class="num tablet-hide">{{ s.line_count if s.line_count is not none else '—' }}</td>
-              <td class="num">{{ amount_text(s.total_amount) }}{% if s.line_count is not none %}<span class="sub-line tablet-only">{{ s.line_count }} item{{ 's' if s.line_count != 1 }}</span>{% endif %}{% if s.payment_status %}<span class="sub-line phone-only">{% if s.balance > 0 %}Owes {{ amount_text(s.balance) }}{% else %}{% with status = s.payment_status %}{% include "partials/_pay_chip.html" %}{% endwith %}{% endif %}</span>{% endif %}</td>
+              <td class="num">{{ amount_text(s.total_amount) }}{% if s.line_count is not none %}<span class="sub-line">{{ s.line_count }} item{{ 's' if s.line_count != 1 }}</span>{% endif %}{% if s.payment_status %}<span class="sub-line phone-only">{% if s.balance > 0 %}Owes {{ amount_text(s.balance) }}{% else %}{% with status = s.payment_status %}{% include "partials/_pay_chip.html" %}{% endwith %}{% endif %}</span>{% endif %}</td>
               <td class="num phone-hide">{% if s.payment_status %}{{ amount_text(s.balance) }}<span class="sub-line">{% with status = s.payment_status %}{% include "partials/_pay_chip.html" %}{% endwith %}</span>{% else %}—{% endif %}</td>
               {% if see_deleted %}
               {# The status with its stamp under it, in one column, so the list fits (S4-DEV-06) #}
               <td class="phone-hide">{% if s.is_deleted %}<span class="chip chip-off">Inactive</span>{% else %}<span class="chip chip-on">Active</span>{% endif %}
                 <div class="stamp-cell item-stamp">{% if s.stamp_parts %}<span class="stamp-action">{{ s.stamp_parts.action }}</span><span class="stamp-at">{{ s.stamp_parts.at }}</span><span class="stamp-by" title="{{ s.stamp_parts.by }}">{{ s.stamp_parts.by }}</span>{% else %}{{ s.stamp or '—' }}{% endif %}</div>
+              </td>
+              {% endif %}
+              {% if can_delete or can_restore %}
+              {# Delete and Restore (S4-DEV-07). The database refuses to delete a sale that still has
+                 active items or payments, and the dialog then says how many. #}
+              {% set label = s.transno ~ ' (' ~ (s.custname or s.custno or '') ~ ')' %}
+              <td class="row-actions actions-col">
+                {% if s.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ s.transno }}" data-label="{{ label }}" aria-label="Restore sale {{ label }}">Restore</button>{% endif %}
+                {% elif can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ s.transno }}" data-label="{{ label }}" aria-label="Delete sale {{ label }}">Delete</button>{% endif %}
               </td>
               {% endif %}
             </tr>
@@ -142,7 +152,9 @@
     </form>
   </div>
 </div>
+{% endif %}
+
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmSale' %}{% set confirm_delete_hint = 'A sale can be deleted only once its items and payments are deleted, on its page.' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
 <script src="{{ url_for('static', filename='js/forms.js') }}"></script>
 <script src="{{ url_for('static', filename='js/sales.js') }}"></script>
-{% endif %}
 {% endblock %}

@@ -92,24 +92,29 @@ def has_right(perm_code):
     return perm_code in granted_codes(user["user_id"])
 
 
-def right_required(perm_code):
+def right_required(perm_code, also=()):
     """Allow only people who hold this right, on top of being signed in.
 
     Like roles_required, this runs on the server. Pages and buttons should also
     follow the rights, but hiding a button is never the only protection.
+
+    also names rights that are needed as well (S4-DEV-07): adding, editing and
+    deleting a sale's items also need View Sale Details, as the Rights dialog says.
     """
+    also = tuple(also)
 
     def decorator(view):
         @login_required
         @wraps(view)
         def wrapped(*args, **kwargs):
-            if not has_right(perm_code):
+            if not has_right(perm_code) or not all(has_right(code) for code in also):
                 if request.path.startswith("/api/"):
                     return jsonify(ok=False, error="You do not have this right."), 403
                 abort(403)
             return view(*args, **kwargs)
 
         wrapped.required_right = perm_code  # read by `flask rights` (app/cli.py)
+        wrapped.also_required = also
         return wrapped
 
     return decorator

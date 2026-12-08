@@ -62,7 +62,7 @@ def requirement(view):
         parts.append("role " + " or ".join(roles))
     right = getattr(view, "required_right", None)
     if right:
-        parts.append("right " + right)
+        parts.append("right " + " and ".join((right,) + getattr(view, "also_required", ())))
     module = getattr(view, "required_module", None)
     if module:
         parts.append("any " + module + " right")
@@ -98,6 +98,7 @@ def register(app):
             right = getattr(view, "required_right", None)
             if right:
                 used.add(right)
+                used.update(getattr(view, "also_required", ()))
             rows.append((", ".join(methods), rule.rule, needs))
             if getattr(view, "shows_salary", False) and right != SALARY_RIGHT:
                 problems.append(f"{rule.rule} shows salaries but does not check {SALARY_RIGHT} (View Job History)")
@@ -129,6 +130,9 @@ def register(app):
             module = getattr(view, "required_module", None) or catalogue.get(right)
             if module != expected:
                 problems.append(f"{rule.rule} belongs to the {expected} module but does not check a {expected} right")
+            for code in getattr(view, "also_required", ()):
+                if catalogue.get(code) != expected:
+                    problems.append(f"{rule.rule} belongs to the {expected} module but also needs {code}")
         for code in sorted(used - set(catalogue)):
             problems.append(f"a route checks the right {code}, which is not in the permission table")
         needed = screen_rights()

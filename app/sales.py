@@ -13,6 +13,8 @@ same number.
 """
 import re
 
+from psycopg2 import errors
+
 from app.db import get_connection
 from app.listing import MAX_DATE, MIN_DATE, STATUSES, like_pattern, page_bounds, parse_date, split_stamp
 
@@ -29,9 +31,11 @@ AUTO_NUMBER_SQL = f"^{NUMBER_PREFIX}[0-9]{{{NUMBER_DIGITS}}}$"
 NUMBERING_LOCK = 4_001_001
 
 # The right behind each action (S1-DBA-05 catalogue). The buttons and the server
-# checks both read this table, so they cannot disagree. Edit Sale and Delete Sale
-# are not part of a Sprint 4 task yet.
-RIGHTS = {"add": "sales.add"}
+# checks both read this table, so they cannot disagree. Delete Sale also restores
+# (with an Admin or Superadmin role), since S4-DEV-07. Edit Sale has no screen of
+# its own: it records payments (app/payments.py).
+RIGHTS = {"add": "sales.add", "delete": "sales.delete"}
+DELETE_RIGHT_NAME = "Delete Sale"
 
 # What create_sale reports
 OK = "ok"
@@ -40,6 +44,12 @@ SALESPERSON_UNAVAILABLE = "salesperson_unavailable"  # no such employee, or dele
 NOT_HIRED_YET = "not_hired_yet"                  # detail: the hire date
 ALREADY_LEFT = "already_left"                    # detail: the separation date
 NUMBERS_USED_UP = "numbers_used_up"              # TR999999 is taken
+# What set_sale_deleted reports (S4-DEV-07)
+NOT_FOUND = "not_found"
+ALREADY_DELETED = "already_deleted"
+ALREADY_ACTIVE = "already_active"
+HAS_CHILDREN = "has_children"                    # detail: the database's DETAIL (lines and payments)
+CUSTOMER_DELETED = "customer_deleted"            # detail: the customer number
 
 # What each sort key orders by, in order. Only these fixed pieces go into the SQL.
 SORT_COLUMNS = {
@@ -285,5 +295,63 @@ def create_sale(values, actor_name):
                 (transno, values["salesdate"], values["custno"], values["empno"]),
             )
             return {"result": OK, "transno": transno}
+    finally:
+        conn.close()
+
+
+
+def set_sale_deleted(transno, deleted, actor_name):
+    """Soft-delete (deleted=True) or restore (deleted=False) a sale header (S4-DEV-07).
+
+    Deleting follows the DB Admin's rule (S4-DBA-05): no silent cascade. The database
+    refuses while the sale has active lines or payments, with error 23503, constraint
+    has_active_children and a DETAIL such as "2 active sale line(s) and 1 active
+    payment(s) still exist for this sale."; that comes back as HAS_CHILDREN.
+
+    Restoring brings back the header only: its lines and payments stay deleted until
+    they are restored on the sale's page. The database never refuses a restore, so
+    the app checks what a new sale would need: an active customer, and a salesperson
+    who is not deleted and worked here on the sale's date (their separation date may
+    have moved while the sale was deleted).
+
+    Returns {"result": ...}: OK, NOT_FOUND, ALREADY_DELETED, ALREADY_ACTIVE,
+    HAS_CHILDREN, CUSTOMER_DELETED, SALESPERSON_UNAVAILABLE, NOT_HIRED_YET or
+    ALREADY_LEFT (with "detail"). The triggers write the DELETE or RESTORE stamp and
+    the audit_log entry.
+    """
+    conn = get_connection()
+    try:
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.username', %s, true)", (actor_name,))
+                # The sale's lock: item and payment changes take it too, so none can slip in meanwhile
+                cur.execute("SELECT is_deleted, salesdate, custno, empno FROM sales WHERE transno = %s FOR UPDATE", (transno,))
+                row = cur.fetchone()
+                if row is None:
+                    return {"result": NOT_FOUND}
+                is_deleted, salesdate, custno, empno = row
+                if is_deleted == deleted:
+                    return {"result": ALREADY_DELETED if deleted else ALREADY_ACTIVE}
+                if not deleted:
+                    cur.execute("SELECT is_deleted FROM customer WHERE custno = %s FOR SHARE", (custno,))
+                    customer = cur.fetchone()
+                    if customer is None or customer[0]:
+                        return {"result": CUSTOMER_DELETED, "detail": custno}
+                    cur.execute("SELECT is_deleted, hiredate, sepdate FROM employee WHERE empno = %s FOR SHARE", (empno,))
+                    person = cur.fetchone()
+                    if person is None or person[0]:
+                        return {"result": SALESPERSON_UNAVAILABLE, "detail": empno}
+                    if person[1] is not None and salesdate is not None and salesdate < person[1]:
+                        return {"result": NOT_HIRED_YET, "detail": person[1]}
+                    if person[2] is not None and salesdate is not None and salesdate > person[2]:
+                        return {"result": ALREADY_LEFT, "detail": person[2]}
+                cur.execute("UPDATE sales SET is_deleted = %s WHERE transno = %s", (deleted, transno))
+                return {"result": OK, "deleted": deleted}
+        except errors.ForeignKeyViolation as error:
+            # The block above has already rolled back. 23503 is also an ordinary foreign key
+            # error, so only the DB Admin's has_active_children refusal is read as one.
+            if not deleted or error.diag.constraint_name != "has_active_children":
+                raise
+            return {"result": HAS_CHILDREN, "detail": error.diag.message_detail or ""}
     finally:
         conn.close()

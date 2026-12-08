@@ -265,7 +265,7 @@
     "hr.jhView": "The only right that shows salaries",
     "sales.detailView": "Shows each sale's items and prices",
     "sales.edit": "Records payments",
-    "sales.delete": "Deletes payments",
+    "sales.delete": "Deletes sales and payments",
     "reports.empJobHistory": "Salaries only with View Job History",
   };
   // Rights that can only be used together with another one: the job history screen needs

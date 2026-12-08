@@ -91,9 +91,9 @@ window.HopeForms = (function () {
   // two parts of the address. data-label, when present, is how the dialog names the record.
   // options: modal, noun ("Customer"), api ("/api/customers/"), noteKey ("customerNote"),
   // afterChange(deleting), which runs after a successful change instead of reloading the page, and
-  // deleteText(label, canRestore), the dialog's words for a delete when the usual ones do not fit,
-  // and scope, the part of the page whose buttons it wires (default: the whole page)
-  function wireDeleteRestore({ modal, noun, api, noteKey, afterChange, deleteText, scope }) {
+  // deleteText(label, canRestore) and restoreText(label), the dialog's words when the usual ones
+  // do not fit, and scope, the part of the page whose buttons it wires (default: the whole page)
+  function wireDeleteRestore({ modal, noun, api, noteKey, afterChange, deleteText, restoreText, scope }) {
     if (!modal) return;
     const title = modal.querySelector("[data-confirm-title]");
     const text = modal.querySelector("[data-confirm-text]");
@@ -119,7 +119,7 @@ window.HopeForms = (function () {
         confirmButton.className = "btn btn-danger";
       } else {
         title.textContent = "Restore " + lower + "?";
-        text.textContent = noun + " " + label + " will be active again.";
+        text.textContent = restoreText ? restoreText(label) : noun + " " + label + " will be active again.";
         confirmButton.textContent = "Restore";
         confirmButton.className = "btn btn-solid";
       }

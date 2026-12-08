@@ -375,7 +375,7 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
   - **The transaction number is given automatically**: `TR` and six digits, one more than the highest number used so far, deleted sales included, so a number is never given twice. The dialog shows the next number, and the server fixes it when the sale is saved. Saves at the same moment take turns (a lock), so two never get the same number. Numbers in any other form (a test row such as `TEST9999`) are not counted.
   - **Customer**: active customers only. **Salesperson**: only employees who work here on the sale date, hired on or before it and not yet left. The list changes with the date, and the server checks again. This is the other half of the S3-DEV-05 rule: a separation date can never fall before that person's last sale.
   - The customer and the salesperson are locked while the sale is saved, so neither can be deleted, and the salesperson's separation date cannot move, at the same moment.
-- **Not in any Sprint 4 task yet: Edit Sale and Delete Sale** as screens. Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over). Their rights (`sales.edit`, `sales.delete`) are used for payments for now (S4-DEV-03).
+- **Not in any Sprint 4 task: Edit Sale** as a screen. Editing a sale's date would change what its items cost, because prices are looked up by date, so it needs its own rules (see the questions in the S4-DEV-01 hand-over). Its right (`sales.edit`) records payments (S4-DEV-03). Delete Sale was built in S4-DEV-07 (below).
 
 ### Sale page and items (S4-DEV-02)
 
@@ -390,7 +390,7 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **No item, and no sale, may total more than 9,999,999,999.99.** The views hold amounts as `numeric(12,2)`, and one bigger number would make them fail, which would break the sales list and every report for everyone. Add, Edit and Restore all check it.
 - **Locks.** Changes to one sale's items take turns (the sale row is locked), so two people cannot add the same product, or push the total over the limit, at the same moment. Adding, editing and restoring an item also lock the product, as Price history does, so a price cannot change for the sale's date while an item is being saved, and Price history's "used by sales" check always sees every item.
 - A deleted sale's items cannot change.
-- **Rights dialog**: Add, Edit and Delete Sale Detail do nothing without View Sale Details, and the dialog warns when they are given without it, as it does for the job history rights.
+- **Rights dialog**: Add, Edit and Delete Sale Detail do nothing without View Sale Details, and the dialog warns when they are given without it, as it does for the job history rights. Since S4-DEV-07 the server enforces it too: every item change needs its own right and View Sale Details.
 - The sale page's Add Item button sits beside the Items heading (since S4-DEV-03, when Payments got their own button).
 
 ### Payments (S4-DEV-03)
@@ -406,6 +406,28 @@ The Sales tile and sidebar entry open `/sales`. Any one Sales right opens it, as
 - **Items and payments stay in step.** Adding items raises the balance (the DBA's TC-06). A smaller quantity or a deleted item that would take the total below what has been paid is refused ("Payments of 600.00 are recorded for this sale, more than its total would become (485.00)."): delete a payment first. Adding an item is never refused for this.
 - **Locks.** A payment locks the sale while it checks the balance and saves, and so does every item change. Without that, a payment could pass the check with a balance that an item change was lowering at the same moment, and overpay the sale.
 - **Sample data, left as it is:** TR000093 is overpaid by 1,000.00, and three payments (OR000001, OR000044, OR000051) are dated before their sales. The rules apply to new payments only.
+
+### Delete and restore a sale; Sale and Sale Detail rights (S4-DEV-07)
+
+- **Delete Sale** (`sales.delete`) is on each row of the Sales list and at the top of the sale's page. It follows the DB Admin's rule (S4-DBA-05): **no silent cascade**. The database refuses to delete a sale that still has active items or payments (`has_active_children`, 23503), and the dialog shows its reason as it is, for example "2 active sale line(s) and 1 active payment(s) still exist for this sale." So a sale's payments and items are deleted on its page first. (Because of the S4-DEV-03 rule that a total may not fall below what was paid, the payments go before the last item.) The sale's page says beforehand what is still in the way ("It still has 2 items and 1 payment"); an empty sale is deleted at once.
+- A deleted sale leaves the Sales list, every total, balance and report. Its stamp reads `DELETE <user> <time>` and `audit_log` gets a DELETE entry (the database's triggers). A user who deletes a sale from its page goes back to the list, since users cannot open a deleted sale.
+- **Restore** (Admin or Superadmin, with Delete Sale) is on the Inactive and All tabs and on the deleted sale's page. The stamp reads `RESTORE <user> <time>`. As the DB Admin asks, the dialog and the note after it say that **the sale comes back without its items and payments**: they stay deleted until they are restored one by one on its page.
+  - The database never refuses a restore, so the app checks what a new sale needs: the customer must not be deleted, and the salesperson must not be deleted and must have worked here on the sale's date (their separation date may have moved while the sale was deleted). Otherwise the restore is refused and says which record to fix.
+- **Status and stamp**: Admins see each sale's status and stamp on the list (one column) and on its page ("Last change"), and a deleted sale's page says nothing on it can change until it is restored.
+- **Rights, enforced on the server and in the buttons**:
+
+| Action | Right | Where |
+|---|---|---|
+| New Sale | `sales.add` | Sales list |
+| Delete Sale | `sales.delete` | Sales list, sale page |
+| Restore Sale | Admin or Superadmin, and `sales.delete` | Inactive tab, deleted sale's page |
+| See items and prices | `sales.detailView` | sale page |
+| Add, Edit, Delete Item | `sales.detailAdd`, `sales.detailEdit`, `sales.detailDelete`, **each with `sales.detailView`** | sale page |
+| Restore Item | Admin or Superadmin, `sales.detailDelete` and `sales.detailView` | sale page |
+| Record Payment | `sales.edit` | sale page |
+| Delete Payment, Restore Payment | `sales.delete` (Restore: Admin or Superadmin too) | sale page |
+
+  New in this task: the item changes now also need View Sale Details on the server, as the Rights dialog already said (before, Add Sale Detail alone could add an item through the API, though no button showed). `right_required(code, also=(...))` in `app/permissions.py` checks the extra rights, and `flask rights` lists them ("right sales.detailAdd and sales.detailView") and checks they belong to the same module.
 
 ### Balances per transaction and per customer (S4-DEV-06)
 
@@ -659,6 +681,8 @@ The sales endpoints need a session and the right named in each row, like the oth
 | `POST /api/sales/<transno>/items/<prodcode>/restore` | none (Admin or Superadmin, and Delete Sale Detail) | 200 | 404, 409 already active, or refused with `detail` (product deleted, no price on the sale's date any more, more than 9,999,999,999.99, sale deleted) |
 | `POST /api/sales/<transno>/payments` | `paydate`, `amount` (Edit Sale) | 201 with `payment` (`orno`, the number it was given) and `balance`, what is left | 400 with `errors` per field (a date before the sale or in the future, an amount over the balance), 404 sale not found, 409 no items, fully paid, sale deleted, or OR999999 taken |
 | `DELETE /api/sales/<transno>/payments/<orno>` | none (Delete Sale) | 200 | 404 (also for a payment of another sale), 409 already deleted, 409 sale deleted (with `detail`) |
+| `DELETE /api/sales/<transno>` | none (Delete Sale) | 200 | 404, 409 already deleted, 409 still has active items or payments (with the database's `detail`) |
+| `POST /api/sales/<transno>/restore` | none (Admin or Superadmin, and Delete Sale) | 200 | 404, 409 already active, or refused with `detail` (customer or salesperson deleted, salesperson not working here on the sale's date) |
 | `POST /api/sales/<transno>/payments/<orno>/restore` | none (Admin or Superadmin, and Delete Sale) | 200 | 404, 409 already active, or refused with `detail` (the sale is paid without it, or the balance is now less than it) |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
@@ -733,7 +757,7 @@ Each screen has one table that says which right each action needs, and both the 
 | Jobs | `RIGHTS` in `app/jobs.py` | `hr.jobAdd` | `hr.jobEdit` | `hr.jobDelete` |
 | Employees | `RIGHTS` in `app/employees.py` | `hr.empAdd` | `hr.empEdit` | `hr.empDelete` |
 | Job history (opening it: `hr.jhView`) | `RIGHTS` in `app/jobhistory.py` | `hr.jhAdd` | `hr.jhEdit` | `hr.jhDelete` |
-| Sales | `RIGHTS` in `app/sales.py` | `sales.add` | not built yet | not built yet |
+| Sales | `RIGHTS` in `app/sales.py` | `sales.add` | no screen (`sales.edit` records payments) | `sales.delete` |
 | Sale items (seeing them: `sales.detailView`) | `RIGHTS` in `app/saleitems.py` | `sales.detailAdd` | `sales.detailEdit` | `sales.detailDelete` |
 | Payments | `RIGHTS` in `app/payments.py` | `sales.edit` (Record Payment) | none: a payment is deleted and recorded again | `sales.delete` |
 
@@ -769,7 +793,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the Edit Sale and Delete Sale screens, a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: an Edit Sale screen (no task asks for one), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

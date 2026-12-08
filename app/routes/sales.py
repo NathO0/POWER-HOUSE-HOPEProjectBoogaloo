@@ -219,12 +219,63 @@ def api_add_sale():
 # The items need View Sale Details; adding, editing and deleting them need their own rights too.
 
 SALE_NOT_FOUND = "Sale not found."
+# Working on a sale's items also needs View Sale Details (S4-DEV-07): the items, and the prices in
+# them, are only shown with it, so the item rights do nothing without it (the Rights dialog says so).
+ITEMS_SEEN = (saleitems.RIGHTS["view"],)
 ITEM_NOT_FOUND = "Item not found."
 
 
 def _sale_code(transno):
     code = transno.upper()
     return code if sales.TRANSNO_RE.fullmatch(code) else None
+
+
+# ---- Delete and restore a sale (S4-DEV-07) ---------------------------------------------------
+# Delete Sale deletes; an Admin or Superadmin with Delete Sale restores (RIGHTS in app/sales.py).
+
+def change_sale_deleted(transno, deleted):
+    """Shared by Delete and Restore. A refusal is 409 with the reason in "detail"."""
+    code = _sale_code(transno)
+    if code is None:
+        return jsonify(ok=False, error=SALE_NOT_FOUND), 404
+    try:
+        outcome = sales.set_sale_deleted(code, deleted, audit_name(current_user()))
+    except psycopg2.Error:
+        current_app.logger.exception("Deleting a sale failed" if deleted else "Restoring a sale failed")
+        return jsonify(ok=False, error=SERVER_ERROR), 500
+    result, detail = outcome["result"], outcome.get("detail")
+    if result == sales.OK:
+        return jsonify(ok=True, key=code, is_deleted=deleted)
+    if result == sales.NOT_FOUND:
+        return jsonify(ok=False, error=SALE_NOT_FOUND), 404
+    if result == sales.ALREADY_DELETED:
+        return jsonify(ok=False, error=f"Sale {code} is already deleted."), 409
+    if result == sales.ALREADY_ACTIVE:
+        return jsonify(ok=False, error=f"Sale {code} is already active."), 409
+    if result == sales.HAS_CHILDREN:
+        # The DB Admin's DETAIL says what is in the way (S4-DBA-05), and the rest says what to do
+        return jsonify(ok=False, error=f"Sale {code} cannot be deleted yet. Delete its items and payments on its page first.",
+                       detail=detail), 409
+    reasons = {
+        sales.CUSTOMER_DELETED: f"Its customer {detail} is deleted. Restore the customer first.",
+        sales.SALESPERSON_UNAVAILABLE: f"Its salesperson {detail} is deleted. Restore the employee first.",
+        sales.NOT_HIRED_YET: f"Its salesperson was hired on {detail}, after the sale's date.",
+        sales.ALREADY_LEFT: f"Its salesperson left on {detail}, before the sale's date.",
+    }
+    return jsonify(ok=False, error=f"Sale {code} cannot be restored.", detail=reasons[result]), 409
+
+
+@sales_bp.delete("/api/sales/<transno>")
+@right_required(sales.RIGHTS["delete"])
+def api_delete_sale(transno):
+    return change_sale_deleted(transno, True)
+
+
+@sales_bp.post("/api/sales/<transno>/restore")
+@roles_required(*SEE_DELETED_ROLES)
+@right_required(sales.RIGHTS["delete"])
+def api_restore_sale(transno):
+    return change_sale_deleted(transno, False)
 
 
 @sales_bp.get("/sales/<transno>")
@@ -264,6 +315,10 @@ def sale_view(transno):
                  "can_delete_payment": pay["can_delete"] and not sale["is_deleted"],
                  "can_restore_payment": pay["can_restore"] and not sale["is_deleted"]}
     owes = balance is not None and balance["balance"] > 0
+    # Delete Sale and Restore Sale (S4-DEV-07): RIGHTS in app/sales.py
+    sale_flags = action_flags(granted, sales.RIGHTS, see_deleted)
+    can_delete_sale = sale_flags["can_delete"] and not sale["is_deleted"]
+    can_restore_sale = sale_flags["can_restore"] and sale["is_deleted"]
     return render_template(
         "sale.html",
         nav=build_nav(user, modules),
@@ -281,6 +336,9 @@ def sale_view(transno):
         owes=owes,
         next_orno=payments.next_number() if pay_flags["can_pay"] and owes else None,
         today=today().isoformat(),
+        can_delete_sale=can_delete_sale,
+        can_restore_sale=can_restore_sale,
+        may_restore_sales=sale_flags["can_restore"],  # says in the Delete dialog who can undo it
         **flags,
         **pay_flags,
     )
@@ -342,7 +400,7 @@ def api_get_item(transno, prodcode):
 
 
 @sales_bp.post("/api/sales/<transno>/items")
-@right_required(saleitems.RIGHTS["add"])
+@right_required(saleitems.RIGHTS["add"], also=ITEMS_SEEN)
 def api_add_item(transno):
     code = _sale_code(transno)
     if code is None:
@@ -365,7 +423,7 @@ def api_add_item(transno):
 
 
 @sales_bp.patch("/api/sales/<transno>/items/<prodcode>")
-@right_required(saleitems.RIGHTS["edit"])
+@right_required(saleitems.RIGHTS["edit"], also=ITEMS_SEEN)
 def api_edit_item(transno, prodcode):
     code = _sale_code(transno)
     if code is None or not sales.TRANSNO_RE.fullmatch(prodcode):
@@ -422,14 +480,14 @@ def change_item_deleted(transno, prodcode, deleted):
 
 
 @sales_bp.delete("/api/sales/<transno>/items/<prodcode>")
-@right_required(saleitems.RIGHTS["delete"])
+@right_required(saleitems.RIGHTS["delete"], also=ITEMS_SEEN)
 def api_delete_item(transno, prodcode):
     return change_item_deleted(transno, prodcode, True)
 
 
 @sales_bp.post("/api/sales/<transno>/items/<prodcode>/restore")
 @roles_required(*SEE_DELETED_ROLES)
-@right_required(saleitems.RIGHTS["delete"])
+@right_required(saleitems.RIGHTS["delete"], also=ITEMS_SEEN)
 def api_restore_item(transno, prodcode):
     return change_item_deleted(transno, prodcode, False)
 

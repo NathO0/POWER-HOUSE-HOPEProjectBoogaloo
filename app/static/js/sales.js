@@ -1,6 +1,20 @@
 (function () {
   // callApi, openModal, submitForm and the notes live in forms.js
-  const { callApi, openModal, clearErrors, submitForm, leaveNote } = window.HopeForms;
+  const { callApi, openModal, clearErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore } = window.HopeForms;
+
+  // ---- Delete and Restore (S4-DEV-07): one confirm dialog for both (forms.js) ----
+  showLeftNote("saleNote", document.getElementById("listNote"));
+  wireDeleteRestore({
+    modal: document.getElementById("confirmSaleModal"),
+    noun: "Sale",
+    api: "/api/sales/",
+    noteKey: "saleNote",
+    // The DB Admin's reminder (S4-DBA-05): a restored sale comes back without its items and payments
+    restoreText: (label) =>
+      "Sale " + label + " will be active again. Its items and payments stay deleted until they are restored on its page.",
+  });
+
+  // ---- New Sale ----
   const modal = document.getElementById("newSaleModal");
   const button = document.getElementById("newSaleButton");
   if (!modal || !button) return;

@@ -15,20 +15,30 @@
     {% set active = 'sales' %}
     {% include "partials/_sidebar.html" %}
 
-    <main class="app-main" data-sale="{{ sale.transno }}">
+    <main class="app-main" data-sale="{{ sale.transno }}" data-see-deleted="{{ 'yes' if see_deleted else 'no' }}">
       <nav class="crumbs" aria-label="Breadcrumb">
         <a href="{{ url_for('sales.sale_list') }}">Sales</a>
         <span aria-hidden="true">/</span>
         <span aria-current="page">{{ sale.transno }}</span>
       </nav>
 
+      {% set sale_label = sale.transno ~ ' (' ~ (sale.custname or sale.custno or '') ~ ')' %}
       <div class="list-head">
         <div>
           <h1>Sale {{ sale.transno }}</h1>
           <p class="sub-head">{{ sale.salesdate.isoformat() if sale.salesdate else '—' }} · {{ sale.custname or sale.custno or '—' }}</p>
         </div>
+        {% if can_delete_sale or can_restore_sale %}
+        <div class="head-actions" data-sale-actions>
+          {% if can_delete_sale %}<button type="button" class="btn btn-danger" data-delete="{{ sale.transno }}" data-label="{{ sale_label }}">Delete Sale</button>{% endif %}
+          {% if can_restore_sale %}<button type="button" class="btn btn-solid" data-restore="{{ sale.transno }}" data-label="{{ sale_label }}">Restore Sale</button>{% endif %}
+        </div>
+        {% endif %}
       </div>
       <p class="note" id="listNote" role="status" hidden></p>
+      {% if sale.is_deleted %}
+      <p class="note" data-deleted-sale>This sale is deleted, so nothing on it can change.{% if can_restore_sale %} Restore it first; its items and payments then stay deleted until you restore them here.{% endif %}</p>
+      {% endif %}
 
       <section class="profile-card{% if sale.is_deleted %} is-deleted{% endif %}" aria-label="Sale details">
         <dl class="profile-facts">
@@ -291,6 +301,12 @@
 {% if can_delete or can_restore %}{% set confirm_id = 'confirmItem' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
 {% if can_delete_payment or can_restore_payment %}
 {% with confirm_id = 'confirmPayment', can_restore = can_restore_payment %}{% include "partials/_confirm_dialog.html" %}{% endwith %}
+{% endif %}
+{% if can_delete_sale or can_restore_sale %}
+{# Delete Sale and Restore Sale (S4-DEV-07). The hint says what is still in the way of a delete. #}
+{% set open_items = sale.line_count or 0 %}{% set open_payments = balance.payment_count if balance else 0 %}
+{% set sale_hint %}{% if open_items or open_payments %}It still has {{ open_items }} item{{ 's' if open_items != 1 }} and {{ open_payments }} payment{{ 's' if open_payments != 1 }}: delete them below first, or the database refuses.{% endif %}{% endset %}
+{% with confirm_id = 'confirmSale', can_restore = may_restore_sales, confirm_delete_hint = sale_hint %}{% include "partials/_confirm_dialog.html" %}{% endwith %}
 {% endif %}
 
 {# forms.js and sale.js always load: sale.js shows the note a save leaves, and runs Payments #}
