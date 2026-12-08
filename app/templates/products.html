@@ -18,7 +18,10 @@
     <main class="app-main">
       <div class="list-head">
         <h1>Products</h1>
-        {% if can_add %}<button type="button" class="btn btn-solid" id="addProductButton">Add Product</button>{% endif %}
+        <div class="head-actions">
+          <a class="btn btn-outline" href="{{ url_for('prices.price_list') }}">Price history</a>
+          {% if can_add %}<button type="button" class="btn btn-solid" id="addProductButton">Add Product</button>{% endif %}
+        </div>
       </div>
       <p class="lead">Search the products and filter them by unit. The price shown is the one that applies today.{% if see_deleted %} Deleted products stay on the Inactive tab, where they can be restored.{% endif %}{% if can_delete %} A product with prices or sales cannot be deleted until those are deleted first.{% endif %}</p>
       <p class="note" id="listNote" role="status" hidden></p>
@@ -68,7 +71,7 @@
               <td>{{ p.prodcode }}</td>
               <td class="text-col">{{ p.description or '—' }}</td>
               <td><abbr title="{{ unit_names.get(p.unit, p.unit) }}">{{ p.unit or '—' }}</abbr></td>
-              <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</td>
+              <td class="num" data-price="{{ p.unitprice if p.unitprice is not none else '' }}"><a href="{{ url_for('prices.price_list', product=p.prodcode) }}" aria-label="Price history of {{ p.prodcode }}">{{ '{:,.2f}'.format(p.unitprice) if p.unitprice is not none else '—' }}</a></td>
               {% if see_deleted %}{% with row = p %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
               {% if can_edit or can_delete or can_restore %}
               <td class="row-actions actions-col">

@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Price history{% if product %}: {{ product.prodcode }}{% endif %} | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'product' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('products.product_list') }}">Products</a>
+        <span aria-hidden="true">/</span>
+        {% if product %}<a href="{{ url_for('prices.price_list') }}">Price history</a><span aria-hidden="true">/</span><span aria-current="page">{{ product.prodcode }}</span>{% else %}<span aria-current="page">Price history</span>{% endif %}
+      </nav>
+
+      <div class="list-head">
+        <h1>{% if product %}Prices of {{ product.prodcode }}{% else %}Price history{% endif %}</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addPriceButton">Add Price</button>{% endif %}
+      </div>
+
+      {% if product %}
+      <div class="product-card{% if product.is_deleted %} is-deleted{% endif %}" data-prodcode="{{ product.prodcode }}">
+        <div><span class="card-label">Product</span>{{ product.description or '—' }}</div>
+        <div><span class="card-label">Unit</span><abbr title="{{ unit_names.get(product.unit, product.unit) }}">{{ product.unit }}</abbr></div>
+        <div><span class="card-label">Price today</span><strong data-current-price>{{ '{:,.2f}'.format(product.unitprice) if product.unitprice is not none else '—' }}</strong></div>
+        {% if product.is_deleted %}<div><span class="chip chip-off">Deleted product</span></div>{% endif %}
+      </div>
+      {% endif %}
+
+      <p class="lead">A price applies from its effective date until the next price. A later date schedules a change. A price that sales already used is locked, so old sales keep the price they were sold at.</p>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      {% if not product %}
+      <form class="list-toolbar" method="get" action="{{ url_for('prices.price_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search by product code or description" aria-label="Search prices" maxlength="100">
+        {% if sort != 'prodcode' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if descending %}<input type="hidden" name="dir" value="desc">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if q %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+      {% endif %}
+
+      {% if see_deleted %}{% set tabs_label = 'Price status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if q %}No prices match your search.{% elif data.status == 'inactive' %}There are no deleted prices.{% elif product %}This product has no price yet.{% else %}There are no prices yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} prices
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% if not product %}
+              <th scope="col"{% if sort == 'prodcode' %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}><a href="{{ sort_link('prodcode') }}">Product{% if sort == 'prodcode' %} {{ '▼' if descending else '▲' }}{% endif %}</a></th>
+              {% endif %}
+              <th scope="col"{% if sort == 'effdate' %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}><a href="{{ sort_link('effdate') }}">Effective date{% if sort == 'effdate' %} {{ '▼' if descending else '▲' }}{% endif %}</a></th>
+              <th scope="col" class="num"{% if sort == 'unitprice' %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}><a href="{{ sort_link('unitprice') }}">Unit price{% if sort == 'unitprice' %} {{ '▼' if descending else '▲' }}{% endif %}</a></th>
+              <th scope="col">Applies</th>
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for h in data.rows %}
+            {% set key = h.prodcode ~ '/' ~ h.effdate.isoformat() %}
+            {% set amount = '{:,.2f}'.format(h.unitprice) %}
+            <tr data-price="{{ key }}" data-phase="{{ h.phase or 'deleted' }}" data-sale-lines="{{ h.sale_lines }}"{% if see_deleted %} data-deleted="{{ 'yes' if h.is_deleted else 'no' }}"{% endif %}{% if h.is_deleted %} class="row-inactive"{% endif %}>
+              {% if not product %}
+              <td class="text-col"><a href="{{ url_for('prices.price_list', product=h.prodcode) }}">{{ h.prodcode }}</a><span class="cell-sub">{{ h.description or '' }}</span></td>
+              {% endif %}
+              <td class="date-cell">{{ h.effdate.isoformat() }}</td>
+              <td class="num">{{ amount }}</td>
+              <td>
+                {% if h.phase == 'current' %}<span class="chip chip-on">Today</span>
+                {% elif h.phase == 'scheduled' %}<span class="chip chip-soon">Scheduled</span>
+                {% elif h.phase == 'past' %}<span class="chip chip-past">Earlier</span>
+                {% else %}—{% endif %}
+                {% if h.sale_lines %}<span class="cell-sub">Used by {{ h.sale_lines }} sale line{{ '' if h.sale_lines == 1 else 's' }}</span>{% endif %}
+              </td>
+              {% if see_deleted %}{% with row = h %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+              {% if can_edit or can_delete or can_restore %}
+              <td class="row-actions actions-col">
+                {% set label = h.prodcode ~ ' from ' ~ h.effdate.isoformat() ~ ' (' ~ amount ~ ')' %}
+                {% if h.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ key }}" data-label="{{ label }}">Restore</button>{% endif %}
+                {% elif h.sale_lines %}
+                  {% if can_edit or can_delete %}<span class="locked" title="Sales use this price, so it cannot be edited or deleted. Add a new price with a later date instead.">Locked</span>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ key }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ key }}" data-label="{{ label }}">Delete</button>{% endif %}
+                {% endif %}
+              </td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      {% include "partials/_pager.html" %}
+    </main>
+  </div>
+</div>
+
+{% if can_add %}
+<div class="overlay" id="addPriceModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addPriceTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addPriceTitle">Add Price</h2>
+    <p class="sub">The price applies from this date until the next price. A date in the future schedules a change.</p>
+    <form>
+      <div class="field">
+        <label for="addPriceProduct">Product</label>
+        {% if product %}
+        <input type="text" id="addPriceProduct" value="{{ product.prodcode }} · {{ product.description }}" disabled>
+        <input type="hidden" name="prodcode" value="{{ product.prodcode }}">
+        {% else %}
+        <select id="addPriceProduct" name="prodcode" required>
+          <option value="">Choose the product</option>
+          {% for code, description in choices %}<option value="{{ code }}">{{ code }} · {{ description }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <p class="field-error" data-error-for="prodcode" hidden></p>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="addEffdate">Effective date</label>
+          <input type="date" id="addEffdate" name="effdate" value="{{ today }}" min="1900-01-01" max="2100-12-31" required>
+          <p class="field-error" data-error-for="effdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="addUnitprice">Unit price</label>
+          <input type="text" id="addUnitprice" name="unitprice" inputmode="decimal" autocomplete="off" placeholder="0.00" maxlength="14" required>
+          <p class="field-error" data-error-for="unitprice" hidden></p>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Add Price</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editPriceModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editPriceTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editPriceTitle">Edit Price</h2>
+    <p class="sub">Only prices that no sale has used can be changed.</p>
+    <form>
+      <div class="field">
+        <label for="editPriceProduct">Product</label>
+        <input type="text" id="editPriceProduct" disabled>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="editEffdate">Effective date</label>
+          <input type="date" id="editEffdate" name="effdate" min="1900-01-01" max="2100-12-31" required>
+          <p class="field-error" data-error-for="effdate" hidden></p>
+        </div>
+        <div class="field">
+          <label for="editUnitprice">Unit price</label>
+          <input type="text" id="editUnitprice" name="unitprice" inputmode="decimal" autocomplete="off" maxlength="14" required>
+          <p class="field-error" data-error-for="unitprice" hidden></p>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmPrice' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/prices.js') }}"></script>
+{% endif %}
+{% endblock %}

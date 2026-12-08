@@ -178,6 +178,27 @@ Works like customers (see Deleted customers above): Delete needs the Delete Prod
 - **Deleting a product never deletes its prices for you**, and restoring a product does not restore them. Prices have their own Delete Price right, so a person who may delete products is not automatically allowed to delete prices. If the team decides that deleting a product should also delete its prices, that is a change to `set_product_deleted()` in `app/products.py`.
 - A person who tries to add the code of a deleted product is told how to get it back: "Restore it from the Inactive tab" if they can, "Restoring it needs the Delete Product right" for an Admin without that right, and "Ask an admin to restore it" for a User. Customers give the same three answers.
 
+### Price history (S2-DEV-07)
+
+`/prices` lists every price row, and `/prices?product=CODE` one product's history with its price today. The Price history button on `/products` and each price in the product list lead there. Anyone with a Product right can open it. Users see active prices of active products only. Admins and Superadmins get the Active / Inactive / All tabs, the shaded deleted rows and the Status and Stamp columns, as on the other lists.
+
+- **Applies.** Each price is labelled **Today** (the price `price_as_of()` gives for today in Philippine time), **Scheduled** (a later date: it takes over on that date) or **Earlier**. Newest dates come first.
+- **Add Price** (right `products.priceAdd`) asks for the product, the effective date (today is filled in) and the unit price. The price must be more than 0, have at most 2 decimals and be 99,999,999.99 or less (`unitprice` is `DECIMAL(10,2)`). `1,250.50` may be typed with the comma. A deleted product gets no new prices.
+- **Edit Price** (`products.priceEdit`) changes the date and the amount. **Delete Price** (`products.priceDelete`) soft-deletes it, and Admins and Superadmins with that right can restore it.
+- **One price per product per date.** The date of an active price cannot be used again ("Edit that price instead"). A deleted price still holds its date (S2-DBA-02), so its date cannot be reused either: the message says to restore it.
+
+**Prices that sales used are locked.** The sales views do not store prices. They look up `price_as_of(product, sale date)` every time (the views `salesdetail_amounts` and `sales_totals`, and the payment balance view built on them). Changing a price that sales used would silently change the amount and balance of those sales, and guide 2.5 says old sales keep the price they were sold at. So the app refuses, and says which sales are in the way:
+
+| Action | Refused when | Message, for example |
+|---|---|---|
+| Edit or Delete | sale lines are dated from this price's date up to the next price | "This price is used by 6 sale line(s) dated 2010-08-30 to 2011-03-02, so it cannot be changed. Add a new price with a later date instead." |
+| Add, or Edit to a new date | sale lines would fall between the new date and the next price | "4 sale line(s) dated 2011-02-01 to 2011-03-02 would take this price, and their amounts would change. Use a date after 2011-03-02." |
+| Restore | the same, for the restored date | "... would take it, and their amounts would change." |
+
+- Locked rows show **Used by N sale lines** and a **Locked** label instead of Edit and Delete. The server checks again on every save, inside the same transaction, with the product row locked so two people cannot slip a change past each other.
+- A new price dated today or later never touches old sales, so changing prices from now on always works. A mistake can be fixed as long as no sale has used the price yet.
+- The database does not enforce this lock. Saving through the SQL Editor can still re-price old sales.
+
 ### Shared list pieces
 
 The customer and product lists share these, so the HR and sales lists in later sprints can reuse them:
@@ -347,6 +368,16 @@ The product endpoints work the same way. `prodcode` must be 1 to 6 letters or di
 | `PATCH /api/products/<prodcode>` | `description`, `unit` (Edit Product) | 200 with `product` | 400 with `errors` per field, 404 not found or deleted |
 | `DELETE /api/products/<prodcode>` | none (Delete Product) | 200 | 404 not found, 409 already deleted, 409 has active sale lines or prices (with `detail` saying how many of each) |
 | `POST /api/products/<prodcode>/restore` | none (Admin or Superadmin, and Delete Product) | 200 | 404 not found, 409 already active |
+
+A price is named by its product and date in the address, for example `/api/prices/DM0007/2026-07-01`. Viewing needs any Product right.
+
+| Endpoint | Body | Success | Errors |
+|---|---|---|---|
+| `GET /api/prices/<prodcode>/<effdate>` | none | 200 with `price` (`unitprice` as text with 2 decimals) | 404 not found or deleted |
+| `POST /api/prices` | `prodcode`, `effdate` (YYYY-MM-DD), `unitprice` (Add Price) | 201 with `price` | 400 with `errors` per field, 409 date taken (active or deleted price), product deleted, or existing sales would take the price |
+| `PATCH /api/prices/<prodcode>/<effdate>` | `effdate`, `unitprice` (Edit Price) | 200 with `price` | 400 with `errors`, 404, 409 date taken, used by sales, or the new date would re-price sales |
+| `DELETE /api/prices/<prodcode>/<effdate>` | none (Delete Price) | 200 | 404, 409 already deleted, 409 used by sales (with `detail`) |
+| `POST /api/prices/<prodcode>/<effdate>/restore` | none (Admin or Superadmin, and Delete Price) | 200 | 404, 409 already active, product deleted, or would re-price sales (with `detail`) |
 
 Any endpoint can also return 500 for a database or server error. The details are in the Flask log.
 
