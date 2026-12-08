@@ -22,6 +22,7 @@ HAS_CHILDREN = "has_children"  # the database refused the delete: active child r
 SOFT_DELETE_TABLES = {
     "customer": "custno",
     "product": "prodcode",
+    "department": "deptcode",
 }
 
 

@@ -162,5 +162,82 @@ window.HopeForms = (function () {
     });
   }
 
-  return { callApi, openModal, clearErrors, showErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore };
+  // Add and Edit through two dialogs, for screens whose record has a one-part key.
+  // options:
+  //   addModal, addButton, editModal    any of them may be missing (no right, no button)
+  //   api ("/api/departments")          POST here to add; GET and PATCH api + "/" + key to edit
+  //   noun ("Department"), noteKey      for the note shown after the page reloads
+  //   recordName ("department")         the record's name in the JSON answer
+  //   keyField ("deptcode")             the record's key in the JSON answer
+  //   fill(form, record)                puts a loaded record into the Edit form
+  //   editBody(data)                    what Edit sends, built from the form's values
+  //   afterAdd(record)                  the address to open after Add (default: reload)
+  // Edit buttons carry data-edit with the record's key.
+  function wireAddEdit({ addModal, addButton, editModal, api, noun, noteKey, recordName, keyField, fill, editBody, afterAdd }) {
+    const listNote = document.getElementById("listNote");
+
+    if (addModal && addButton) {
+      const addForm = addModal.querySelector("form");
+      addButton.addEventListener("click", () => {
+        addForm.reset();
+        clearErrors(addForm);
+        openModal(addModal);
+      });
+      addForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitForm(
+          addForm,
+          (data) => callApi(api, "POST", data),
+          (result) => {
+            const record = result[recordName];
+            leaveNote(noteKey, noun + " " + record[keyField] + " added.");
+            if (afterAdd) window.location.href = afterAdd(record);
+            else window.location.reload();
+          }
+        );
+      });
+    }
+
+    if (editModal) {
+      const editForm = editModal.querySelector("form");
+      let editing = null; // the key of the record being edited
+
+      document.querySelectorAll("[data-edit]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const key = button.dataset.edit;
+          try {
+            // Load the current values, in case someone else changed them
+            const result = await callApi(api + "/" + encodeURIComponent(key), "GET");
+            if (!result.ok) {
+              listNote.textContent = result.error || "Could not load the " + noun.toLowerCase() + ".";
+              listNote.hidden = false;
+              return;
+            }
+            editing = result[recordName][keyField];
+            editForm.reset();
+            clearErrors(editForm);
+            fill(editForm, result[recordName]);
+            openModal(editModal);
+          } catch (err) {
+            listNote.textContent = "Could not reach the server. Please try again.";
+            listNote.hidden = false;
+          }
+        });
+      });
+
+      editForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitForm(
+          editForm,
+          (data) => callApi(api + "/" + encodeURIComponent(editing), "PATCH", editBody(data)),
+          () => {
+            leaveNote(noteKey, noun + " " + editing + " saved.");
+            window.location.reload();
+          }
+        );
+      });
+    }
+  }
+
+  return { callApi, openModal, clearErrors, showErrors, submitForm, leaveNote, showLeftNote, wireDeleteRestore, wireAddEdit };
 })();

@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block title %}Departments | Hope, Inc. ERP{% endblock %}
+
+{% block content %}
+{% include "partials/_app_shell_style.html" %}
+<div class="wrap">
+  <header class="nav">
+    <a href="{{ url_for('main.home') }}" class="brand"><span class="mark">H</span>Hope, Inc. ERP</a>
+    <div class="nav-actions">
+      <button class="btn btn-outline" data-logout>Log out</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    {% set active = 'hr' %}
+    {% include "partials/_sidebar.html" %}
+
+    <main class="app-main">
+      <p class="section-label">Human Resources</p>
+      {% include "partials/_hr_nav.html" %}
+
+      <div class="list-head">
+        <h1>Departments</h1>
+        {% if can_add %}<button type="button" class="btn btn-solid" id="addDepartmentButton">Add Department</button>{% endif %}
+      </div>
+      <p class="lead">Search the departments by code or name.{% if see_deleted %} Deleted departments stay on the Inactive tab, where they can be restored.{% endif %}{% if can_delete %} A department that job history uses cannot be deleted.{% endif %}</p>
+      <p class="note" id="listNote" role="status" hidden></p>
+
+      <form class="list-toolbar" method="get" action="{{ url_for('hr.department_list') }}" role="search">
+        <input type="search" name="q" value="{{ q }}" placeholder="Search by code or name" aria-label="Search departments" maxlength="100">
+        {% if sort != 'deptcode' %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if descending %}<input type="hidden" name="dir" value="desc">{% endif %}
+        {% if see_deleted and data.status != default_status %}<input type="hidden" name="status" value="{{ data.status }}">{% endif %}
+        <button type="submit" class="btn btn-solid">Search</button>
+        {% if q %}<a class="btn btn-ghost" href="{{ clear_link }}">Clear</a>{% endif %}
+      </form>
+
+      {% if see_deleted %}{% set tabs_label = 'Department status' %}{% include "partials/_status_tabs.html" %}{% endif %}
+
+      <p class="list-summary" role="status">
+        {% if data.total == 0 %}
+          {% if q %}No departments match your search.{% elif data.status == 'inactive' %}There are no deleted departments.{% else %}There are no departments yet.{% endif %}
+        {% else %}
+          Showing {{ data.first }}–{{ data.last }} of {{ data.total }} departments
+        {% endif %}
+      </p>
+
+      {% if data.rows %}
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              {% for key, label, cls in [('deptcode', 'Code', ''), ('deptname', 'Name', ''), ('employees', 'Employees today', 'num')] %}
+              <th scope="col"{% if cls %} class="{{ cls }}"{% endif %}{% if sort == key %} aria-sort="{{ 'descending' if descending else 'ascending' }}"{% endif %}>
+                <a href="{{ sort_link(key) }}">{{ label }}{% if sort == key %} {{ '▼' if descending else '▲' }}{% endif %}</a>
+              </th>
+              {% endfor %}
+              <th scope="col" class="num">Job history rows</th>
+              {% if see_deleted %}<th scope="col">Status</th><th scope="col">Stamp</th>{% endif %}
+              {% if can_edit or can_delete or can_restore %}<th scope="col" class="actions-col">Actions</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in data.rows %}
+            <tr data-deptcode="{{ d.deptcode }}" data-employees="{{ d.employees }}" data-job-history="{{ d.job_history }}"{% if see_deleted %} data-deleted="{{ 'yes' if d.is_deleted else 'no' }}"{% endif %}{% if d.is_deleted %} class="row-inactive"{% endif %}>
+              <td>{{ d.deptcode }}</td>
+              <td class="text-col">{{ d.deptname or '—' }}</td>
+              <td class="num">{{ d.employees }}</td>
+              <td class="num">{{ d.job_history or '—' }}</td>
+              {% if see_deleted %}{% with row = d %}{% include "partials/_status_cells.html" %}{% endwith %}{% endif %}
+              {% if can_edit or can_delete or can_restore %}
+              <td class="row-actions actions-col">
+                {% if d.is_deleted %}
+                  {% if can_restore %}<button type="button" class="btn btn-outline" data-restore="{{ d.deptcode }}" data-name="{{ d.deptname }}">Restore</button>{% endif %}
+                {% else %}
+                  {% if can_edit %}<button type="button" class="btn btn-outline" data-edit="{{ d.deptcode }}">Edit</button>{% endif %}
+                  {% if can_delete %}<button type="button" class="btn btn-danger" data-delete="{{ d.deptcode }}" data-name="{{ d.deptname }}">Delete</button>{% endif %}
+                {% endif %}
+              </td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      {% include "partials/_pager.html" %}
+    </main>
+  </div>
+</div>
+
+{% if can_add %}
+<div class="overlay" id="addDepartmentModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addDepartmentTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="addDepartmentTitle">Add Department</h2>
+    <p class="sub">Both fields are required. The code cannot be changed later.</p>
+    <form>
+      <div class="field">
+        <label for="addDeptcode">Department code</label>
+        <input type="text" id="addDeptcode" name="deptcode" maxlength="{{ limits.deptcode }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="deptcode" hidden></p>
+      </div>
+      <div class="field">
+        <label for="addDeptname">Name</label>
+        <input type="text" id="addDeptname" name="deptname" maxlength="{{ limits.deptname }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="deptname" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Add Department</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit %}
+<div class="overlay" id="editDepartmentModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editDepartmentTitle">
+    <button class="close" data-close aria-label="Close">&times;</button>
+    <h2 id="editDepartmentTitle">Edit Department</h2>
+    <p class="sub">The department code cannot be changed, because job history points to it.</p>
+    <form>
+      <div class="field">
+        <label for="editDeptcode">Department code</label>
+        <input type="text" id="editDeptcode" disabled>
+      </div>
+      <div class="field">
+        <label for="editDeptname">Name</label>
+        <input type="text" id="editDeptname" name="deptname" maxlength="{{ limits.deptname }}" autocomplete="off" required>
+        <p class="field-error" data-error-for="deptname" hidden></p>
+      </div>
+      <button type="submit" class="btn btn-solid btn-full">Save changes</button>
+      <p class="note" role="status" hidden></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_delete or can_restore %}{% set confirm_id = 'confirmDepartment' %}{% include "partials/_confirm_dialog.html" %}{% endif %}
+
+{% if can_add or can_edit or can_delete or can_restore %}
+<script src="{{ url_for('static', filename='js/forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/departments.js') }}"></script>
+{% endif %}
+{% endblock %}

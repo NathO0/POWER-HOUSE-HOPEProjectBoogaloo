@@ -16,8 +16,6 @@ PUBLIC_WRITES = {
     "/api/reset-password",
 }
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# Modules whose screens are built, so each of their rights must be checked by some route
-BUILT_MODULES = ("customer", "product")
 # Every route under these addresses belongs to that module, and must check a right in it
 MODULE_PATHS = {
     "/customers": "customer",
@@ -26,7 +24,18 @@ MODULE_PATHS = {
     "/api/products": "product",
     "/prices": "product",
     "/api/prices": "product",
+    "/hr": "hr",
+    "/api/departments": "hr",
 }
+
+
+def screen_rights():
+    """Every right that a built screen's RIGHTS table names. Each must be checked by
+    some route. Add a screen's module here when it is built."""
+    from app import customers, departments, prices, products
+
+    tables = [customers.RIGHTS, products.RIGHTS, prices.RIGHTS, departments.RIGHTS]
+    return {code for table in tables for code in table.values()}
 
 
 def module_of(path):
@@ -60,8 +69,9 @@ def register(app):
 
         It fails when a route that changes data (POST, PUT, PATCH or DELETE) is
         neither public on purpose nor checked by a role or right, when a route asks
-        for a right the database does not have, or when a right of a built module
-        (Customer, Product) is not checked by any route.
+        for a right the database does not have, when a right in a built screen's
+        RIGHTS table is not checked by any route, or when a route checks a right of
+        another module.
         """
         problems, used = [], set()
         rows = []
@@ -105,9 +115,12 @@ def register(app):
                 problems.append(f"{rule.rule} belongs to the {expected} module but does not check a {expected} right")
         for code in sorted(used - set(catalogue)):
             problems.append(f"a route checks the right {code}, which is not in the permission table")
-        for code, module in sorted(catalogue.items()):
-            if module in BUILT_MODULES and code not in used:
-                problems.append(f"the {module} right {code} is not checked by any route")
+        needed = screen_rights()
+        for code in sorted(needed - set(catalogue)):
+            problems.append(f"a screen's RIGHTS table names {code}, which is not in the permission table")
+        for code in sorted(needed - used):
+            problems.append(f"the right {code} is on a screen but not checked by any route")
+        not_built = sorted(set(catalogue) - needed)
 
         click.echo("")
         if problems:
@@ -115,6 +128,7 @@ def register(app):
                 click.echo("PROBLEM  " + problem)
             sys.exit(1)
         click.echo(
-            f"OK: every route that changes data is guarded, and all {sum(1 for m in catalogue.values() if m in BUILT_MODULES)} "
-            f"Customer and Product rights are checked by a route, and every Customer and Product route checks its module."
+            f"OK: every route that changes data is guarded, all {len(needed)} rights of the built screens are "
+            f"checked by a route, and every route checks a right of its own module."
         )
+        click.echo(f"Not built yet ({len(not_built)} rights): " + ", ".join(not_built))

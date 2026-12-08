@@ -115,7 +115,7 @@ The "User Management" link on `/home`, which opens `/users`, is for admins and s
 
 - **Who sees which module.** A module appears when the person holds at least one right in it, so it follows the rights set in the Rights dialog. Each tile says how much they hold, for example "2 of 3 actions". Superadmins hold every right, so they see all five modules with every action.
 - **User Management** is in the sidebar and as a tile for admins and superadmins only. That depends on the role, not on rights.
-- **Module pages.** `/modules/hr`, `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer and Product already have their real screens at `/customers` and `/products`, and `/modules/customer` and `/modules/product` send people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
+- **Module pages.** `/modules/sales` and `/modules/reports` are placeholders until the real screens are built. Each lists every action of the module as "Allowed" or "Not allowed", so a person's rights can be checked at a glance. Customer, Product and Human Resources already have their real screens at `/customers`, `/products` and `/hr/departments`, and their `/modules/...` addresses send people there. `MODULE_SCREENS` in `app/navigation.py` says which modules have one.
 - **The server checks it.** Without a right in a module, `/modules/<module>` answers 403 even if the address is typed by hand, and an unknown module answers 404. A 403 on a page shows a friendly "no access" screen, and a 403 on an `/api/` address returns JSON.
 - **One rule, three places.** `app/navigation.py` decides which modules a person may open. The sidebar, the tiles and the server check all use it, so they cannot disagree. A change in rights shows on the next page load.
 - `GET /api/me/rights` lists what the signed-in person may do, for screens and tests that need it.
@@ -223,8 +223,27 @@ The customer and product lists share these, so the HR and sales lists in later s
 | `clean_text()` in `app/listing.py` | The check for one required text box: trimmed, not empty, no control characters, not too long |
 | `app/records.py` | Soft delete and restore for any table: `set_record_deleted()` (locks the row, reads the database's `has_active_children` refusal), `change_response()` (the JSON answers), `can_restore()` and `restore_hint()`. Add a table to `SOFT_DELETE_TABLES` to use it. |
 | `templates/partials/_confirm_dialog.html` and `wireDeleteRestore()` in `forms.js` | The Delete / Restore confirm dialog. Buttons carry `data-delete` or `data-restore` with the key, and `data-name`. |
+| `wireAddEdit()` in `forms.js` | The Add and Edit dialogs for a record with a one-part key: give it the dialogs, the API address, the key's name, how to fill the Edit form and what Edit sends. `departments.js` shows the whole setup in 20 lines. |
+| `templates/partials/_hr_nav.html` | The Human Resources sub-menu |
 
 Every dialog opened through `forms.js` puts the keyboard focus inside it: on the first box for Add and Edit, and on Cancel for Delete, so pressing Enter by accident never deletes anything.
+
+## Human Resources
+
+The Human Resources tile and sidebar entry open `/hr/departments`, the first HR screen. A sub-menu at the top of each HR page leads to the others as they are built: add each one to `HR_SCREENS` in `app/routes/hr.py`. Any one HR right opens the HR screens, as for the other modules.
+
+### Departments (S3-DEV-01)
+
+`/hr/departments` lists the departments with their code, name, how many people work in each **today**, and how many active job history rows use it.
+
+- **Employees today** counts active employee records whose current job (`employee_current_job`, S3-DBA-01) is in the department, leaving out anyone whose separation date has passed. Leaving the company and a deleted record are different things (guide 2.3).
+- **Users** see active departments only, from `department_active`. **Admins and Superadmins** get the Active / Inactive / All tabs, shaded deleted rows and the Status and Stamp columns, like every other list.
+- **Search** matches the code or name. **Sort** by code, name or employees today.
+- **Add Department** (`hr.deptAdd`): a code of 1 to 3 letters or digits, saved in capitals, and a name of up to 20 characters (`deptCode VARCHAR(3)`, `deptName VARCHAR(20)`). A code already used, or used by a deleted department, is refused, and the second case says to restore it.
+- **Edit Department** (`hr.deptEdit`) renames it. The code cannot change, because job history rows point to it.
+- **Delete Department** (`hr.deptDelete`) asks for confirmation. **The database refuses while active job history uses the department** (S3-DBA-04), and the dialog shows its reason, for example "7 active job history row(s) still use this department." for `IT`. Every sample department is in use. The demo department `DP3` is unused, so it can be deleted, and `DP2` is the deleted one for testing Restore.
+- **Restore** needs Admin or Superadmin and the Delete Department right.
+- The test cases and starting counts (10 active, 1 inactive, 11 in all) are in `SPRINT3_TEST_DATA_ASSUMPTIONS_S3-DBA-05.md`.
 
 ## Email
 
@@ -410,6 +429,7 @@ Passwords must be at least 8 characters and at most 72 bytes (bcrypt ignores any
 | `app/customers.py`, `app/routes/customers.py` | the customer list, form, delete and restore |
 | `app/products.py`, `app/routes/products.py` | the product list, product page, form, delete and restore |
 | `app/prices.py`, `app/routes/prices.py` | price history and the lock on prices that sales used |
+| `app/departments.py`, `app/routes/hr.py` | departments, and the Human Resources screens to come |
 | `app/cli.py` | `flask --app app rights`, the check that every action is guarded by the right right |
 | `app/db.py` | the database connection. During a web request every caller shares one connection, so a page with several queries connects once |
 | `app/customers.py` | the customer list query: search, filter, sort and paging |
@@ -450,18 +470,21 @@ Each screen has one table that says which right each action needs, and both the 
 | Customers | `RIGHTS` in `app/customers.py` | `customers.add` | `customers.edit` | `customers.delete` |
 | Products | `RIGHTS` in `app/products.py` | `products.add` | `products.edit` | `products.delete` |
 | Price history | `RIGHTS` in `app/prices.py` | `products.priceAdd` | `products.priceEdit` | `products.priceDelete` |
+| Departments | `RIGHTS` in `app/departments.py` | `hr.deptAdd` | `hr.deptEdit` | `hr.deptDelete` |
 
 - Routes check with `@right_required(RIGHTS["add"])`, never with a typed code.
 - Pages pass `**action_flags(granted, RIGHTS, see_deleted)` to the template, which gives `can_add`, `can_edit`, `can_delete` and `can_restore`. Restore also needs Admin or Superadmin, because only they see deleted records.
 - Opening a module's screens takes any one right of that module, as the guide's rights catalogue has no "view" rights.
-- When the screens for HR, Sales and Reports are built, give each one a `RIGHTS` table the same way.
+- When a new screen is built, give it a `RIGHTS` table the same way, add the table to `screen_rights()` in `app/cli.py`, and add its addresses to `MODULE_PATHS` there.
 
 **Check it with one command.** `flask --app app rights` lists every route and what it needs (sign-in, role, module or right), then fails with exit code 1 if:
 
 - a route that changes data (POST, PUT, PATCH, DELETE) checks no role or right, apart from the sign-in and password routes, which are public on purpose,
 - a route checks a right that is not in the `permission` table,
-- a Customer or Product right is not checked by any route,
-- a route under `/customers`, `/products`, `/prices` or their `/api/` addresses checks a right from another module.
+- a right in a built screen's `RIGHTS` table is not checked by any route,
+- a route under a module's addresses (`/customers`, `/products`, `/prices`, `/hr` and their `/api/` addresses) checks a right from another module.
+
+It also lists the rights no screen uses yet, which doubles as a list of the screens still to build.
 
 Run it before opening a pull request that adds or changes routes. A page that checks its module inside its own code (the list pages do, to reuse the result for the sidebar) is marked with `@checks_module_inside("customer")` under `@login_required`, so the command can see the check. That decorator only labels the page: the page must still call `module_access()` and `abort(403)`.
 
@@ -478,7 +501,7 @@ def new_customer():
 
 **Database connections.** Call `get_connection()` and keep the usual pattern: `conn = get_connection()`, then `with conn, conn.cursor() as cur:`, then `conn.close()` in a `finally`. During a web request every caller shares one connection. `close()` does nothing then, and the app closes it when the request ends, which keeps pages with several queries fast. In scripts and the shell each call opens its own.
 
-Not built yet: the other module screens (Human Resources, Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
+Not built yet: the other module screens (jobs and employees in Human Resources; Sales and Reports are placeholders under `/modules/...`, and later sprints build them and guard each action with `@right_required`), a screen to read the audit log, a separate "verify your email" step before approval (the link emailed on approval already proves ownership of the address), and lockout after repeated failed sign-ins.
 
 Known limits: resetting a password does not sign out sessions that are already open elsewhere. They end after 8 hours, or as soon as the account is blocked. The User Management list has no paging, and Edit User cannot change an email. Superadmin accounts come from the database seed and cannot be created or demoted on the screen. Only rights changes tell the database who is acting. The stamp of other writes (add, edit, block, approve, roles) still records the database login. An Admin can grant any right, including ones they do not hold themselves. The sidebar is on the main page and the module pages only, not yet on the User Management page.
 

@@ -6,7 +6,11 @@ ROLE_NAMES = {"superadmin": "Superadmin", "admin": "Admin", "user": "User"}
 
 # Modules that already have a real screen. The others use the placeholder page
 # until their screens are built. Add a module here when its screen is ready.
-MODULE_SCREENS = {"customer": "customers.customer_list", "product": "products.product_list"}
+MODULE_SCREENS = {
+    "customer": "customers.customer_list",
+    "product": "products.product_list",
+    "hr": "hr.department_list",  # the first HR screen; the HR sub-menu leads to the others
+}
 
 
 def module_url(module_code):
