@@ -324,7 +324,7 @@ def api_add_user():
         "is_last_superadmin": False,
         "can_set_rights": True,
     }
-    return jsonify(ok=True, user=user, email_configured=bool(os.getenv("SMTP_HOST"))), 201
+    return jsonify(ok=True, user=user, email_configured=bool(os.getenv("MAIL_WEBHOOK_URL") or os.getenv("SMTP_HOST"))), 201
 
 
 @users_bp.patch("/api/users/<int:user_id>")
@@ -405,7 +405,7 @@ def api_approve_user(user_id):
         ok=True,
         link_sent=outcome["needs_link"],
         email=outcome["email"],
-        email_configured=bool(os.getenv("SMTP_HOST")),
+        email_configured=bool(os.getenv("MAIL_WEBHOOK_URL") or os.getenv("SMTP_HOST")),
     )
 
 
