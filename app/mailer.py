@@ -31,4 +31,10 @@ def send_email(to_address: str, subject: str, body: str) -> None:
 
 def send_email_async(to, subject, body):
     """Send in the background, so the page answers just as fast whether or not an email goes out."""
-    threading.Thread(target=send_email, args=(to, subject, body), daemon=True).start()
+    def _send():
+        try:
+            send_email(to, subject, body)
+        except Exception as exc:
+            print(f"Could not send email to {to}: {exc}")
+
+    threading.Thread(target=_send, daemon=True).start()
