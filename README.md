@@ -177,3 +177,14 @@ Development and manual testing instructions are provided in [DEV_README.md](DEV_
 This project is developed collaboratively through assigned sprint tasks. Team roles may include development, database administration, testing, documentation, design, and Scrum Master responsibilities.
 
 For GitHub access, protected branch rules, pull requests, or issue templates, contact the Scrum Master.
+
+
+## Credits
+
+The HOPE website was built by the POWER-HOUSE team listed above:
+
+- Jhuzt Reinz Dumalag (Developer)
+- Mark Akira Despi (UI/UX Designer)
+- Nathaniel Ong (DB Admin)
+- Michael Angelo Sibulo (Tester)
+- Russ Brian Vestil (Scrum Master)
