@@ -1,6 +1,7 @@
 import json
 import os
 import urllib.request
+import threading
 
 def send_email(to_address: str, subject: str, body: str) -> None:
     webhook_url = os.getenv("MAIL_WEBHOOK_URL", "").strip()
@@ -27,3 +28,7 @@ def send_email(to_address: str, subject: str, body: str) -> None:
         result = json.loads(resp.read().decode("utf-8"))
         if not result.get("ok"):
             raise RuntimeError(f"Apps Script relay error: {result.get('error')}")
+
+def send_email_async(to, subject, body):
+    """Send in the background, so the page answers just as fast whether or not an email goes out."""
+    threading.Thread(target=send_email, args=(to, subject, body), daemon=True).start()
